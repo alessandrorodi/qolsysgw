@@ -86,6 +86,44 @@ class QolsysSocket(object):
             self._logger.warning('unable to enable TCP keep-alive',
                                  exc_info=True)
 
+    async def _handle_line(self, raw_line: bytes):
+        # Anything that goes wrong with a single line is logged and the line
+        # skipped: letting it reach listen() would drop the panel connection
+        # and mark every entity unavailable until the reconnection
+        try:
+            line = raw_line.decode().rstrip('\n')
+        except UnicodeDecodeError:
+            self._logger.warning(f'Data is not valid UTF-8: {raw_line!r}')
+            return
+
+        self._logger.debug(f"Data received (len: {len(line)}): {line}")
+
+        if line == 'ACK':
+            # This is an ACK to a command we sent, we can ignore
+            self._logger.debug('ACK - ignoring.')
+            return
+
+        try:
+            # We try to parse the event to one of our event classes
+            event = QolsysEvent.from_json(line)
+        except json.decoder.JSONDecodeError:
+            self._logger.debug(f'Data is not JSON: {line}')
+            return
+        except UnknownQolsysEventException:
+            self._logger.debug(f'Unknown Qolsys event: {line}')
+            return
+        except UnknownQolsysSensorException:
+            self._logger.debug(f'Unknown sensor in Qolsys event: {line}')
+            return
+        except Exception:
+            self._logger.exception(f'Unable to parse Qolsys event: {line}')
+            return
+
+        try:
+            await self._callback(event)
+        except Exception:
+            self._logger.exception(f'Error calling callback for event: {line}')
+
     async def listen(self):
         # Replace with https://docs.python.org/3/library/ssl.html#ssl.PROTOCOL_TLS_CLIENT ?
         context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_CLIENT)
@@ -117,47 +155,28 @@ class QolsysSocket(object):
                         delay_reconnect = 1
                         break
 
-                    line = line.decode().rstrip('\n')
-                    self._logger.debug(f"Data received (len: {len(line)}): {line}")
-
-                    if line == 'ACK':
-                        # This is an ACK to a command we sent, we can ignore
-                        self._logger.debug('ACK - ignoring.')
-                        continue
-
-                    try:
-                        # We try to parse the event to one of our event classes
-                        event = QolsysEvent.from_json(line)
-                    except json.decoder.JSONDecodeError:
-                        self._logger.debug(f'Data is not JSON: {line}')
-                        continue
-                    except UnknownQolsysEventException:
-                        self._logger.debug(f'Unknown Qolsys event: {line}')
-                        continue
-                    except UnknownQolsysSensorException:
-                        self._logger.debug(f'Unknown sensor in Qolsys event: {line}')
-                        continue
-
-                    try:
-                        await self._callback(event)
-                    except:  # noqa: E722
-                        self._logger.exception(f'Error calling callback for event: {line}')
-            except asyncio.exceptions.CancelledError:
+                    await self._handle_line(line)
+            except asyncio.CancelledError:
                 self._listen = False
                 self._logger.info('listening cancelled')
-            except:  # noqa: E722
+            except Exception:
                 delay_reconnect = min(delay_reconnect * 2 or 1, 60)
                 self._logger.exception('error while listening')
             finally:
-                await self._disconnected_callback()
-
                 self._writer = None
+
+                # An error raised here would leave the loop and end the
+                # listener for good, so no reconnection would ever happen
+                try:
+                    await self._disconnected_callback()
+                except Exception:
+                    self._logger.exception('error in disconnected callback')
 
                 if writer:
                     writer.close()
                     try:
                         await writer.wait_closed()
-                    except:  # noqa: E722
+                    except Exception:
                         self._logger.exception(
                             'unable to wait for writer to '
                             'be fully closed; this might not be an issue if '
