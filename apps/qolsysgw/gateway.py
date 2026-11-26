@@ -2,6 +2,8 @@ import inspect
 import logging
 import uuid
 
+from typing import Optional
+
 from appdaemon.plugins.mqtt.mqttapi import Mqtt
 
 from mqtt.exceptions import MqttPluginUnavailableException
@@ -23,6 +25,7 @@ from qolsys.events import QolsysEventZoneEventAdd
 from qolsys.events import QolsysEventZoneEventUpdate
 from qolsys.exceptions import InvalidUserCodeException
 from qolsys.exceptions import MissingUserCodeException
+from qolsys.partition import QolsysPartition
 from qolsys.socket import QolsysSocket
 from qolsys.state import QolsysState
 
@@ -96,6 +99,9 @@ class QolsysGateway(Mqtt):
         self._qolsys_socket = None
         self._factory = None
         self._state = None
+        self._cfg = None
+        self._session_token = None
+        self._is_terminated = False
         self._redirect_logging()
 
     def _redirect_logging(self):
@@ -167,7 +173,7 @@ class QolsysGateway(Mqtt):
         self._state = QolsysState()
         try:
             self._factory.wrap(self._state).set_unavailable()
-        except:  # noqa: E722
+        except Exception:
             LOGGER.exception('Error setting state unavailable; pursuing')
 
         MqttUpdater(
@@ -217,19 +223,24 @@ class QolsysGateway(Mqtt):
             LOGGER.info('No state or factory, nothing to terminate.')
             return
 
-        self._factory.wrap(self._state).set_unavailable()
+        # Every entity is attempted even if one fails, so as many as
+        # possible show as unavailable in Home Assistant
+        try:
+            self._factory.wrap(self._state).set_unavailable()
+        except Exception:
+            LOGGER.exception('Error setting state unavailable')
 
         for partition in self._state.partitions:
             for sensor in partition.sensors:
                 try:
                     self._factory.wrap(sensor).set_unavailable()
-                except:  # noqa: E722
+                except Exception:
                     LOGGER.exception(f"Error setting sensor '{sensor.id}' "
                                      f"({sensor.name}) unavailable")
 
             try:
                 self._factory.wrap(partition).set_unavailable()
-            except:  # noqa: E722
+            except Exception:
                 LOGGER.exception(f"Error setting partition '{partition.id}' "
                                  f"({partition.name}) unavailable")
 
@@ -255,6 +266,12 @@ class QolsysGateway(Mqtt):
             payload=event.raw_str,
         )
 
+    def _find_partition(self, partition_id) -> Optional[QolsysPartition]:
+        partition = self._state.partition(partition_id)
+        if partition is None:
+            LOGGER.warning(f'Partition {partition_id} not found')
+        return partition
+
     async def mqtt_event_callback(self, event: QolsysEvent):
         LOGGER.debug(f'MQTT callback for event: {event}')
 
@@ -265,12 +282,9 @@ class QolsysGateway(Mqtt):
             LOGGER.debug(f'INFO SecureArm partition_id={event.partition_id} '
                          f'value={event.value}')
 
-            partition = self._state.partition(event.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.partition_id} not found')
-                return
-
-            partition.secure_arm = event.value
+            partition = self._find_partition(event.partition_id)
+            if partition is not None:
+                partition.secure_arm = event.value
 
         elif isinstance(event, QolsysEventZoneEventActive):
             LOGGER.debug(f'ACTIVE zone={event.zone}')
@@ -285,58 +299,43 @@ class QolsysGateway(Mqtt):
 
             # This event provides a full zone object, so we need to provide
             # it our current partition object
-            partition = self._state.partition(event.zone.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.zone.partition_id} not found')
-                return
-            event.zone.partition = partition
-
-            self._state.zone_update(event.zone)
+            partition = self._find_partition(event.zone.partition_id)
+            if partition is not None:
+                event.zone.partition = partition
+                self._state.zone_update(event.zone)
 
         elif isinstance(event, QolsysEventZoneEventAdd):
             LOGGER.debug(f'ADD zone={event.zone}')
 
             # This event provides a full zone object, so we need to provide
             # it our current partition object
-            partition = self._state.partition(event.zone.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.zone.partition_id} not found')
-                return
-            event.zone.partition = partition
-
-            self._state.zone_add(event.zone)
+            partition = self._find_partition(event.zone.partition_id)
+            if partition is not None:
+                event.zone.partition = partition
+                self._state.zone_add(event.zone)
 
         elif isinstance(event, QolsysEventArming):
             LOGGER.debug(f'ARMING partition_id={event.partition_id} '
                          f'status={event.arming_type}')
 
-            partition = self._state.partition(event.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.partition_id} not found')
-                return
-
-            partition.status = event.arming_type
+            partition = self._find_partition(event.partition_id)
+            if partition is not None:
+                partition.status = event.arming_type
 
         elif isinstance(event, QolsysEventAlarm):
             LOGGER.debug(f'ALARM partition_id={event.partition_id}')
 
-            partition = self._state.partition(event.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.partition_id} not found')
-                return
-
-            partition.triggered(alarm_type=event.alarm_type)
+            partition = self._find_partition(event.partition_id)
+            if partition is not None:
+                partition.triggered(alarm_type=event.alarm_type)
 
         elif isinstance(event, QolsysEventError):
             LOGGER.debug(f'ERROR partition_id={event.partition_id}')
 
-            partition = self._state.partition(event.partition_id)
-            if partition is None:
-                LOGGER.warning(f'Partition {event.partition_id} not found')
-                return
-
-            partition.errored(error_type=event.error_type,
-                              error_description=event.description)
+            partition = self._find_partition(event.partition_id)
+            if partition is not None:
+                partition.errored(error_type=event.error_type,
+                                  error_description=event.description)
 
         else:
             LOGGER.info(f'UNCAUGHT event {event}; ignored')

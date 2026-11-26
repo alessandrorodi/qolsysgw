@@ -1,6 +1,7 @@
 import asyncio
 
 from copy import deepcopy
+from unittest import mock
 
 import testenv  # noqa: F401
 from testbase import TestQolsysGatewayBase
@@ -9,6 +10,7 @@ from testutils.mock_types import ISODATE
 
 from gateway import QolsysGateway
 from mqtt.exceptions import MqttPluginUnavailableException
+from mqtt.updater import MqttWrapperQolsysState
 
 
 class TestIntegrationQolsysGateway(TestQolsysGatewayBase):
@@ -70,6 +72,27 @@ class TestIntegrationQolsysGateway(TestQolsysGatewayBase):
                         raise_on_timeout=True,
                         startpos=0,
                     )
+
+    async def test_integration_gateway_terminate_continues_if_state_unavailable_fails(self):
+        panel, gw, _, _ = await self._ready_panel_and_gw(
+            partition_ids=[0],
+            zone_ids=[10000],
+        )
+        gw.mqtt_publish_func.reset_mock()
+
+        with mock.patch.object(MqttWrapperQolsysState, 'set_unavailable',
+                               side_effect=RuntimeError('publish failed')):
+            await gw.terminate()
+        await asyncio.sleep(self._TIMEOUT)
+
+        offline_topics = [
+            c.args[0] for c in gw.mqtt_publish_func.call_args_list
+            if c.args[1] == 'offline'
+        ]
+        self.assertTrue(any(t.startswith('homeassistant/binary_sensor/')
+                            for t in offline_topics), offline_topics)
+        self.assertTrue(any(t.startswith('homeassistant/alarm_control_panel/')
+                            for t in offline_topics), offline_topics)
 
     async def test_integration_gateway_sends_info_message_on_connection(self):
         panel, gw, info = await self._init_panel_and_gw_and_wait(
