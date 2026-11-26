@@ -1,5 +1,7 @@
 import unittest
 
+import tests.unit.qolsysgw.mqtt.testenv  # noqa: F401
+
 from mqtt.utils import normalize_name_to_id
 
 
