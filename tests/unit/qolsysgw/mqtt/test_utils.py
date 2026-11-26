@@ -25,6 +25,14 @@ class TestUnitNormalizeNameToId(unittest.TestCase):
         self.assertEqual('__',
                          normalize_name_to_id('北亰'))
 
+    def test_unit_returns_value_with_unnamed_chars_replaced(self):
+        # Characters without a unicode name (control characters, private
+        # use) used to raise ValueError and abort the whole discovery
+        self.assertEqual('front_door_',
+                         normalize_name_to_id('Front\tDoor\n'))
+        self.assertEqual('a_b_c',
+                         normalize_name_to_id('a\x00bc'))
+
 
 if __name__ == '__main__':
     unittest.main()

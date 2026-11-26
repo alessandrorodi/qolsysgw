@@ -13,7 +13,9 @@ def rmdiacritics(char):
 
     Taken from https://stackoverflow.com/a/15547803
     '''
-    desc = unicodedata.name(char)
+    # Control characters (tab, newline, ...) have no name, and name()
+    # raises ValueError for them unless given a default
+    desc = unicodedata.name(char, '')
     cutoff = desc.find(' WITH ')
     if cutoff != -1:
         desc = desc[:cutoff]
