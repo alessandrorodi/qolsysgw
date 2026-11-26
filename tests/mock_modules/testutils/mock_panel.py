@@ -7,6 +7,7 @@ import ssl
 import time
 
 from testutils.utils import MessageStorage
+from testutils.utils import get_free_port
 
 
 LOGGER = logging.getLogger(__name__)
@@ -30,12 +31,25 @@ class PanelServer(object):
         self._keep_listening = True
 
         self._address = 'localhost'
-        server = await asyncio.start_server(
-            self._serve_client,
-            self._address,
-            port,
-            ssl=ssl_ctx,
-        )
+
+        # With port 0, each address family of 'localhost' (IPv4, IPv6) gets
+        # its own random port, and only one of them is reported. A client
+        # trying the other family first then waits for a refusal, which
+        # takes about 2s on Windows and blows the tests' timeouts. So bind
+        # every family to the same free port.
+        attempts = 1 if port else 5
+        for attempt in range(attempts):
+            try:
+                server = await asyncio.start_server(
+                    self._serve_client,
+                    self._address,
+                    port or get_free_port(),
+                    ssl=ssl_ctx,
+                )
+                break
+            except OSError:
+                if attempt == attempts - 1:
+                    raise
 
         address, connected_port = server.sockets[0].getsockname()[:2]
         self._port = connected_port
