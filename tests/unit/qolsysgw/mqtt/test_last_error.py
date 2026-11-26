@@ -59,6 +59,19 @@ class TestUnitMqttLastError(unittest.TestCase):
             {'type': 'QolsysException', 'desc': 'Test connection failure'},
         )
 
+    def test_unit_mqtt_error_publishes_its_timestamp(self):
+        # MqttException.at used to return None, publishing an empty state
+        error = MqttException('Test MQTT failure')
+
+        payload = self.last_message('state')['payload']
+        self.assertIsNotNone(error.at)
+        self.assertEqual(payload, error.at)
+        self.assertIsNotNone(datetime.fromisoformat(payload).tzinfo)
+        self.assertEqual(
+            json.loads(self.last_message('attributes')['payload']),
+            {'type': 'MqttException', 'desc': 'Test MQTT failure'},
+        )
+
     def test_unit_clearing_error_replaces_retained_timestamp_with_unknown(self):
         QolsysException('Test connection failure')
         self.messages.clear()

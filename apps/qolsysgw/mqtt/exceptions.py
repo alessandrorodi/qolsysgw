@@ -14,7 +14,7 @@ class MqttException(Exception):
 
     @property
     def at(self):
-        self._at
+        return self._at
 
 
 class UnknownMqttWrapperException(MqttException):
