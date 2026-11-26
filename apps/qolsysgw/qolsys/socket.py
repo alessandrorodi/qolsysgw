@@ -43,7 +43,8 @@ class QolsysSocket(object):
         if self._writer is None:
             raise Exception('No writer')
 
-        self._logger.debug(f'Sending: {action.with_token(self._token)}')
+        # Never log `with_token()`: it holds the panel token and user code
+        self._logger.debug(f'Sending: {action.redacted}')
         self._writer.write(action.with_token(self._token).encode())
         await self._writer.drain()
 

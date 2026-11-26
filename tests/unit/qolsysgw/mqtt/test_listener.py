@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from unittest import mock
@@ -297,6 +298,65 @@ class TestUnitMqttQolsysControlListener(unittest.IsolatedAsyncioTestCase):
         await listener.event_callback(event_name, event_data, {})
         # assert event_callback was not called
         event_callback.assert_not_called()
+
+    async def test_unit_event_callback_does_not_log_code_or_token(self):
+        # The control payload carries the code typed in Home Assistant when
+        # ha_check_user_code is false, and the token authorizing the command
+        cases = {
+            'known action': 'DISARM',
+            'unknown action': 'NOT_AN_ACTION',
+        }
+        for case, action in cases.items():
+            with self.subTest(case):
+                event_callback = mock.AsyncMock()
+                listener = MqttQolsysControlListener(
+                    app=mock.Mock(),
+                    namespace='test_namespace',
+                    topic='test_topic',
+                    callback=event_callback,
+                )
+                event_data = {
+                    'topic': 'test_topic',
+                    'payload': json.dumps({
+                        'action': action,
+                        'partition_id': '0',
+                        'code': '4242',
+                        'session_token': 'secret-token',
+                    }),
+                }
+
+                with self.assertLogs('mqtt.listener', level='DEBUG') as logs:
+                    await listener.event_callback('MQTT_MESSAGE', event_data, {})
+
+                output = '\n'.join(logs.output)
+                self.assertNotIn('4242', output)
+                self.assertNotIn('secret-token', output)
+                self.assertIn('<redacted>', output)
+
+    async def test_unit_event_callback_forwards_real_code_and_token(self):
+        event_callback = mock.AsyncMock()
+        listener = MqttQolsysControlListener(
+            app=mock.Mock(),
+            namespace='test_namespace',
+            topic='test_topic',
+            callback=event_callback,
+        )
+        event_data = {
+            'topic': 'test_topic',
+            'payload': json.dumps({
+                'action': 'DISARM',
+                'partition_id': '0',
+                'code': '4242',
+                'session_token': 'secret-token',
+            }),
+        }
+
+        await listener.event_callback('MQTT_MESSAGE', event_data, {})
+
+        event_callback.assert_called_once()
+        control = event_callback.call_args[0][0]
+        self.assertEqual('4242', control.code)
+        self.assertEqual('secret-token', control.session_token)
 
 
 if __name__ == '__main__':

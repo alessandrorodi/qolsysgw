@@ -12,6 +12,36 @@ from qolsys.utils import defaultLoggerCallback
 
 LOGGER = logging.getLogger(__name__)
 
+# Keys of a control payload that must never reach the logs: the user code
+# typed in Home Assistant, and the token that authorizes the command
+_CONTROL_SECRET_KEYS = ('code', 'session_token')
+
+
+def _redact_control_data(data):
+    """Return a copy of an MQTT message's `data` that is safe to log.
+
+    If the payload is a JSON object, the values of its secret keys are
+    replaced by `<redacted>`; any other payload is left as it is, since it
+    cannot be a valid control command anyway.
+    """
+    if not isinstance(data, dict):
+        return data
+
+    payload = data.get('payload')
+    try:
+        parsed = json.loads(payload)
+    except (TypeError, ValueError):
+        return data
+
+    if not isinstance(parsed, dict):
+        return data
+
+    redacted = {
+        k: '<redacted>' if k in _CONTROL_SECRET_KEYS and v else v
+        for k, v in parsed.items()
+    }
+    return {**data, 'payload': json.dumps(redacted)}
+
 
 def _topic_matches_filter(topic: str, topic_filter: str) -> bool:
     """Return whether an MQTT `topic` matches a subscription `topic_filter`.
@@ -115,7 +145,8 @@ class MqttQolsysEventListener(MqttListener):
 
 class MqttQolsysControlListener(MqttListener):
     async def event_callback(self, event_name, data, kwargs):
-        self._logger.debug(f'Received {event_name} with data={data} '
+        safe_data = _redact_control_data(data)
+        self._logger.debug(f'Received {event_name} with data={safe_data} '
                            f'and kwargs={kwargs}')
 
         control_str = data.get('payload')
@@ -127,10 +158,10 @@ class MqttQolsysControlListener(MqttListener):
             # We try to parse the event to one of our event classes
             control = QolsysControl.from_json(control_str)
         except json.decoder.JSONDecodeError:
-            self._logger.debug(f'Data is not JSON: {data}')
+            self._logger.debug(f'Data is not JSON: {safe_data}')
             return
         except UnknownQolsysControlException:
-            self._logger.debug(f'Unknown Qolsys control: {data}')
+            self._logger.debug(f'Unknown Qolsys control: {safe_data}')
             return
 
         try:
