@@ -85,10 +85,6 @@ class QolsysEventInfoSummary(QolsysEventInfo):
     def partitions(self):
         return list(self._partitions)
 
-    # @partitions.setter
-    # def partitions(self, partitions):
-        # self._partitions = partitions
-
     def __str__(self):
         return (f"<{type(self).__name__} request_id={self.request_id} "
                 f"partitions({len(self.partitions)})="
@@ -351,10 +347,6 @@ class QolsysEventAlarm(QolsysEvent):
     @property
     def alarm_type(self):
         return self._alarm_type
-
-    @property
-    def delay(self):
-        return self._delay
 
     def __str__(self):
         return (f"<{type(self).__name__} "

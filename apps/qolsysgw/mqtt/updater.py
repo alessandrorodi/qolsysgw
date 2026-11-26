@@ -31,7 +31,6 @@ from qolsys.sensors import QolsysSensorTranslator
 from qolsys.sensors import QolsysSensorWater
 from qolsys.sensors import _QolsysSensorWithoutUpdates
 from qolsys.state import QolsysState
-from qolsys.utils import defaultLoggerCallback
 from qolsys.utils import find_subclass
 
 
@@ -40,9 +39,8 @@ LOGGER = logging.getLogger(__name__)
 
 class MqttUpdater(object):
     def __init__(self, state: QolsysState, factory: 'MqttWrapperFactory',
-                 callback: callable = None, logger=None):
+                 logger=None):
         self._factory = factory
-        self._callback = callback or defaultLoggerCallback
         self._logger = logger or LOGGER
 
         state.register(self, callback=self._state_update)

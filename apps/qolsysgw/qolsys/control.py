@@ -112,8 +112,7 @@ class _QolsysControlCheckCode(QolsysControl):
         self._panel_code = None
 
     def configure(self, cfg, state):
-        self._secure_arm = hasattr(self, '_partition_id') and \
-            state.partition(self._partition_id).secure_arm
+        self._secure_arm = state.partition(self._partition_id).secure_arm
 
         if self._PANEL_CODE_REQUIRED == 'secure_arm':
             self._PANEL_CODE_REQUIRED = self._secure_arm
@@ -228,8 +227,6 @@ class QolsysControlArmCustomBypass(QolsysControlArm):
     def __init__(self, *args, **kwargs):
         super().__init__(bypass=True, *args,
                          **{k: v for k, v in kwargs.items() if k != 'bypass'})
-
-        self._require_config = True
 
     def configure(self, cfg, state):
         self._ATTR_PREFIX = cfg.arm_type_custom_bypass.lower()
