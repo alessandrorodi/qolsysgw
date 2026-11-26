@@ -3,6 +3,7 @@ import json
 import logging
 import socket as _socket
 import ssl
+import time
 
 from typing import Awaitable
 from typing import Callable
@@ -23,6 +24,11 @@ ConnectionCallback = Callable[[], Awaitable[None]]
 
 
 class QolsysSocket(object):
+
+    # After a line that cannot be parsed, a second one within this many
+    # seconds makes the listener reconnect instead of asking for a summary
+    RESYNC_WINDOW = 60
+
     def __init__(self, hostname: str, port: Optional[int] = None,
                  token: Optional[str] = None,
                  logger: Optional[logging.Logger] = None,
@@ -42,6 +48,7 @@ class QolsysSocket(object):
 
         self._writer = None
         self._listen = False
+        self._resync_requested_at = None
 
     def create_tasks(self, event_loop):
         return {
@@ -96,14 +103,34 @@ class QolsysSocket(object):
             self._logger.warning('unable to enable TCP keep-alive',
                                  exc_info=True)
 
+    async def _resync_after_unparsable_line(self):
+        # The line we could not read may have carried a state change, so the
+        # state can't be trusted any more. Reconnecting would fix that (the
+        # panel sends a full summary on each connection) but also marks every
+        # entity unavailable, so first just ask for a summary. If lines keep
+        # failing (the summary itself, say), reconnect as before: entities
+        # then show as unavailable instead of keeping stale values.
+        now = time.monotonic()
+        if (self._resync_requested_at is not None and
+                now - self._resync_requested_at < self.RESYNC_WINDOW):
+            raise RuntimeError('Repeated data that cannot be parsed from '
+                               'the panel; reconnecting')
+
+        self._resync_requested_at = now
+        self._logger.info('Requesting a full summary from the panel to '
+                          'resynchronize the state')
+        await self.send(QolsysActionInfo())
+
     async def _handle_line(self, raw_line: bytes):
-        # Anything that goes wrong with a single line is logged and the line
-        # skipped: letting it reach listen() would drop the panel connection
-        # and mark every entity unavailable until the reconnection
+        # A line that cannot be parsed is logged and the state resynced
+        # (see _resync_after_unparsable_line); letting the error reach
+        # listen() right away would drop the panel connection and mark every
+        # entity unavailable because of a single odd message
         try:
             line = raw_line.decode().rstrip('\n')
         except UnicodeDecodeError:
             self._logger.warning(f'Data is not valid UTF-8: {raw_line!r}')
+            await self._resync_after_unparsable_line()
             return
 
         self._logger.debug(f"Data received (len: {len(line)}): {line}")
@@ -127,6 +154,7 @@ class QolsysSocket(object):
             return
         except Exception:
             self._logger.exception(f'Unable to parse Qolsys event: {line}')
+            await self._resync_after_unparsable_line()
             return
 
         try:
@@ -162,6 +190,7 @@ class QolsysSocket(object):
                 reader, writer = await asyncio.open_connection(
                     *server, ssl=context, server_hostname='')
                 self._writer = writer
+                self._resync_requested_at = None
                 self._enable_tcp_keepalive(writer)
 
                 await self.send(QolsysActionInfo())

@@ -107,30 +107,61 @@ class TestUnitQolsysSocketListen(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(.01)
         await asyncio.wait_for(poll(), _TIMEOUT)
 
-    async def test_unit_malformed_lines_do_not_drop_the_connection(self):
+    async def _stop(self):
+        self.task.cancel()
+        await asyncio.wait({self.task}, timeout=_TIMEOUT)
+        self.task = None
+
+    async def test_unit_unparsable_line_resyncs_without_dropping_the_connection(self):
+        malformed = {
+            'JSON, but not an object': b'[]\n',
+            'INFO without info_type': b'{"event": "INFO"}\n',
+            'ZONE_EVENT without zone_event_type': b'{"event": "ZONE_EVENT"}\n',
+            'not UTF-8': b'\xff\xfe\n',
+        }
+        for case, line in malformed.items():
+            with self.subTest(case):
+                self.events.clear()
+                self.connected = self.disconnected = 0
+                self._start()
+                reader, writer = await self.panel.next_connection()
+
+                with self.assertLogs('qolsys.socket', level='WARNING'):
+                    writer.write(line)
+                    writer.write(f'{ARMING_EVENT}\n'.encode())
+                    await writer.drain()
+
+                    # The panel is asked for a fresh summary, as reconnecting
+                    # would do, but the connection stays up
+                    request = await asyncio.wait_for(reader.read(4096), _TIMEOUT)
+                    self.assertEqual('INFO', json.loads(request)['action'])
+
+                    # The valid event that follows is still processed
+                    await self._wait_for(lambda: self.events)
+
+                self.assertIsInstance(self.events[0], QolsysEventArming)
+                self.assertEqual(0, self.disconnected)
+                self.assertEqual(1, self.connected)
+                self.assertTrue(self.panel.connections.empty())
+
+                await self._stop()
+
+    async def test_unit_repeated_unparsable_lines_reconnect(self):
+        # If a resync does not help (e.g. the summary itself cannot be
+        # parsed), fall back to reconnecting, so that entities show as
+        # unavailable rather than keeping values that can't be trusted
         self._start()
         _, writer = await self.panel.next_connection()
 
-        malformed = [
-            b'[]\n',                         # JSON, but not an object
-            b'{"event": "INFO"}\n',          # no info_type
-            b'{"event": "ZONE_EVENT"}\n',    # no zone_event_type
-            b'\xff\xfe\n',                   # not UTF-8
-        ]
-        with self.assertLogs('qolsys.socket', level='WARNING') as logs:
-            for line in malformed:
-                writer.write(line)
-            writer.write(f'{ARMING_EVENT}\n'.encode())
+        with self.assertLogs('qolsys.socket', level='ERROR'):
+            writer.write(b'[]\n')
+            writer.write(b'{"event": "INFO"}\n')
             await writer.drain()
 
-            # The valid event that follows is still processed
-            await self._wait_for(lambda: self.events)
+            await self.panel.next_connection()
 
-        self.assertIsInstance(self.events[0], QolsysEventArming)
-        self.assertEqual(len(malformed), len(logs.records))
-        self.assertEqual(0, self.disconnected)
-        self.assertEqual(1, self.connected)
-        self.assertTrue(self.panel.connections.empty())
+        self.assertEqual(1, self.disconnected)
+        await self._wait_for(lambda: self.connected == 2)
 
     async def test_unit_disconnected_callback_error_does_not_stop_reconnecting(self):
         async def failing_disconnected_callback():
