@@ -2,6 +2,9 @@ import json
 import logging
 import posixpath
 
+from typing import Any
+from typing import Callable
+
 from mqtt.exceptions import UnknownDeviceClassException
 from mqtt.exceptions import UnknownMqttWrapperException
 from mqtt.utils import normalize_name_to_id
@@ -96,7 +99,7 @@ class MqttUpdater(object):
 
 class MqttWrapper(object):
 
-    def __init__(self, mqtt_publish: callable, cfg: QolsysGatewayConfig,
+    def __init__(self, mqtt_publish: Callable[..., Any], cfg: QolsysGatewayConfig,
                  mqtt_plugin_cfg, session_token: str) -> None:
         self._mqtt_publish = mqtt_publish
         self._cfg = cfg

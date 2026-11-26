@@ -4,6 +4,10 @@ import logging
 import socket as _socket
 import ssl
 
+from typing import Awaitable
+from typing import Callable
+from typing import Optional
+
 from qolsys.actions import QolsysAction
 from qolsys.actions import QolsysActionInfo
 from qolsys.events import QolsysEvent
@@ -14,13 +18,18 @@ from qolsys.utils import LoggerCallback
 
 LOGGER = logging.getLogger(__name__)
 
+EventCallback = Callable[[QolsysEvent], Awaitable[None]]
+ConnectionCallback = Callable[[], Awaitable[None]]
+
 
 class QolsysSocket(object):
-    def __init__(self, hostname: str, port: int = None, token: str = None,
-                 logger=None, callback: callable = None,
-                 connected_callback: callable = None,
-                 disconnected_callback: callable = None,
-                 keep_alive: int = None) -> None:
+    def __init__(self, hostname: str, port: Optional[int] = None,
+                 token: Optional[str] = None,
+                 logger: Optional[logging.Logger] = None,
+                 callback: Optional[EventCallback] = None,
+                 connected_callback: Optional[ConnectionCallback] = None,
+                 disconnected_callback: Optional[ConnectionCallback] = None,
+                 keep_alive: Optional[int] = None) -> None:
         self._hostname = hostname
         self._port = port or 12345
         self._token = token or ''
@@ -32,6 +41,7 @@ class QolsysSocket(object):
         self._keep_alive = keep_alive or 60 * 4  # 4mn, since the panel generally timeouts at 5mn
 
         self._writer = None
+        self._listen = False
 
     def create_tasks(self, event_loop):
         return {
@@ -124,12 +134,22 @@ class QolsysSocket(object):
         except Exception:
             self._logger.exception(f'Error calling callback for event: {line}')
 
-    async def listen(self):
-        # Replace with https://docs.python.org/3/library/ssl.html#ssl.PROTOCOL_TLS_CLIENT ?
+    @staticmethod
+    def _ssl_context() -> ssl.SSLContext:
+        # The panel serves a self-signed certificate with no usable
+        # hostname, so it can be neither verified nor matched: verification
+        # has to be off for the connection to work at all. The link is
+        # encrypted but not authenticated, so a machine able to get between
+        # the gateway and the panel on the LAN could read the panel token
+        # and user codes. Python 3.10+ still requires TLS 1.2 or later with
+        # PROTOCOL_TLS_CLIENT.
         context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
+        return context
 
+    async def listen(self):
+        context = self._ssl_context()
         server = (self._hostname, self._port)
 
         self._listen = True

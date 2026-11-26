@@ -1,6 +1,10 @@
 import json
 import logging
 
+from typing import Awaitable
+from typing import Callable
+from typing import Optional
+
 from appdaemon.plugins.mqtt.mqttapi import Mqtt
 
 from qolsys.control import QolsysControl
@@ -100,7 +104,8 @@ def _topic_covered_by_client_topics(topic: str, client_topics) -> bool:
 
 class MqttListener(object):
     def __init__(self, app: Mqtt, namespace: str, topic: str,
-                 callback: callable = None, logger=None,
+                 callback: Optional[Callable[..., Awaitable[None]]] = None,
+                 logger: Optional[logging.Logger] = None,
                  client_topics=None):
         self._callback = callback or defaultLoggerCallback
         self._logger = logger or LOGGER
