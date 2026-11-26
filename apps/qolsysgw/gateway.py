@@ -1,3 +1,4 @@
+import inspect
 import logging
 import traceback
 import uuid
@@ -68,14 +69,6 @@ def fqcn(o):
     return f'{mod}.{cls.__qualname__}'
 
 
-def versiontuple(v):
-    """
-    Converts a semgrep version into a version tuple
-    """
-    v = v.split('-')[0]  # Remove any pre-release flag, we're not that smart
-    return tuple(map(int, (v.split('.'))))
-
-
 class QolsysGateway(Mqtt):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -113,14 +106,13 @@ class QolsysGateway(Mqtt):
 
         cfg = self._cfg = QolsysGatewayConfig(self.args)
 
-        # Handle the change in the function becoming sync vs. async
-        ad_version = versiontuple(self.get_ad_version())
-        async_removed = (ad_version >= (0, 17, 0) and ad_version < (0, 17, 2)) or \
-            (ad_version >= (4, 5, 0) and ad_version < (4, 5, 3))
-        if async_removed:
-            mqtt_plugin_cfg = self.get_plugin_config(namespace=cfg.mqtt_namespace)
-        else:
-            mqtt_plugin_cfg = await self.get_plugin_config(namespace=cfg.mqtt_namespace)
+        # Depending on the AppDaemon version, get_plugin_config() returns the
+        # config directly or something to await (a coroutine or a task).
+        # Guessing from version ranges broke repeatedly (#176, #177, #180),
+        # so check what we actually got back
+        mqtt_plugin_cfg = self.get_plugin_config(namespace=cfg.mqtt_namespace)
+        if inspect.isawaitable(mqtt_plugin_cfg):
+            mqtt_plugin_cfg = await mqtt_plugin_cfg
 
         if mqtt_plugin_cfg is None:
             raise MqttPluginUnavailableException(

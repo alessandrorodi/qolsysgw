@@ -1,7 +1,10 @@
 import asyncio
 
+from copy import deepcopy
+
 import testenv  # noqa: F401
 from testbase import TestQolsysGatewayBase
+from testutils.mock_panel import PanelServer
 from testutils.mock_types import ISODATE
 
 from gateway import QolsysGateway
@@ -23,6 +26,50 @@ class TestIntegrationQolsysGateway(TestQolsysGatewayBase):
 
         with self.assertRaises(MqttPluginUnavailableException):
             await gw.initialize()
+
+    async def test_integration_gateway_handles_sync_and_async_get_plugin_config(self):
+        # Depending on the AppDaemon version, get_plugin_config() returns the
+        # config itself, a coroutine or a task; and version strings are not
+        # always plain X.Y.Z. None of that may break the startup.
+        def sync_config(**kwargs):
+            return deepcopy(QolsysGateway.PLUGIN_CONFIG)
+
+        async def async_config(**kwargs):
+            return deepcopy(QolsysGateway.PLUGIN_CONFIG)
+
+        def task_config(**kwargs):
+            return asyncio.ensure_future(async_config(**kwargs))
+
+        getters = {
+            'sync': sync_config,
+            'coroutine': async_config,
+            'task': task_config,
+        }
+        versions = ['4.5.3', '4.5.1', '0.17.4', '4.6.0b1']
+
+        for getter_name, getter in getters.items():
+            for version in versions:
+                with self.subTest(getter=getter_name, version=version):
+                    panel = PanelServer()
+                    await panel.start()
+
+                    gw = QolsysGateway()
+                    gw.args = {
+                        'panel_host': 'localhost',
+                        'panel_port': panel.port,
+                        'panel_token': '<panel_token>',
+                    }
+                    gw.get_ad_version = lambda: version
+                    gw.get_plugin_config = getter
+
+                    await gw.initialize()
+
+                    await panel.wait_for_next_message(
+                        timeout=self._TIMEOUT,
+                        filters={'action': 'INFO'},
+                        raise_on_timeout=True,
+                        startpos=0,
+                    )
 
     async def test_integration_gateway_sends_info_message_on_connection(self):
         panel, gw, info = await self._init_panel_and_gw_and_wait(
