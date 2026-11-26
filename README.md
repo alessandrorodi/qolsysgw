@@ -1,5 +1,30 @@
 # Qolsys Gateway - `qolsysgw`
 
+> [!IMPORTANT]
+> **This is a maintained fork of [XaF/qolsysgw](https://github.com/XaF/qolsysgw).**
+> Upstream development has stalled. As of 2026-11-26:
+> - its last merge was on 2026-09-27;
+> - newer fixes ([#213](https://github.com/XaF/qolsysgw/pull/213), [#214](https://github.com/XaF/qolsysgw/pull/214)) are unreviewed;
+> - long-standing connection issues ([#118](https://github.com/XaF/qolsysgw/issues/118), [#183](https://github.com/XaF/qolsysgw/issues/183), [#186](https://github.com/XaF/qolsysgw/issues/186)) are still open.
+>
+> This fork keeps it maintained and stays a drop-in replacement: the configuration, MQTT topics and Home Assistant entities are the same, so switching changes nothing in your setup.
+>
+> **Differences from upstream v1.7.1**
+> - The panel keep-alive no longer stops for good after one failed write, which used to make the panel drop the connection every ~5 minutes.
+> - TCP keep-alive detects a silently dropped panel in about 2 minutes, instead of 15+, and reconnects.
+> - It includes upstream's unreleased "last error" sensor fix ([#212](https://github.com/XaF/qolsysgw/pull/212)).
+>
+> **Installing from this fork with HACS**
+> 1. HACS → ⋮ → *Custom repositories* → add `https://github.com/alessandrorodi/qolsysgw` with category **AppDaemon**.
+> 2. If you have upstream's *Qolsys Gateway* installed, remove it in HACS first. Your `apps.yaml` isn't touched. Then download *Qolsys Gateway* from this repository.
+> 3. **AppDaemon add-on users:** HACS installs to `/config/appdaemon/apps/`, but the add-on reads apps from its own `addon_configs` folder by default.
+>    - Add `app_dir: /homeassistant/appdaemon/apps` under `appdaemon:` in `appdaemon.yaml`.
+>    - Keep `apps.yaml` in that folder.
+>    - Otherwise HACS updates never reach the running app.
+> 4. There are no tagged releases yet, so HACS tracks the `main` branch.
+>
+> Contributors: see [AGENTS.md](AGENTS.md). All credit for the original project goes to Raphaël Beamonte ([@XaF](https://github.com/XaF)) and its contributors; the MIT license is unchanged.
+
 ![build](https://github.com/XaF/qolsysgw/actions/workflows/build.yaml/badge.svg)
 ![hacs validation](https://github.com/XaF/qolsysgw/actions/workflows/hacs-validation.yaml/badge.svg)
 [![latest release](https://img.shields.io/github/v/release/XaF/qolsysgw?logo=github&sort=semver)](https://github.com/XaF/qolsysgw/releases)
