@@ -18,7 +18,7 @@ class LoggerCallback(object):
 
 async def defaultLoggerCallback(*args, **kwargs):
     callback = LoggerCallback()
-    callback(*args, **kwargs)
+    await callback(*args, **kwargs)
 
 
 def all_subclasses(cls):

@@ -222,6 +222,73 @@ class TestUnitMqttQolsysEventListener(unittest.IsolatedAsyncioTestCase):
         event_callback.assert_not_called()
 
 
+class TestUnitMqttListenersRobustness(unittest.IsolatedAsyncioTestCase):
+
+    def _listener(self, klass, callback):
+        return klass(
+            app=mock.Mock(),
+            namespace='test_namespace',
+            topic='test_topic',
+            callback=callback,
+        )
+
+    async def test_unit_unparsable_payloads_are_logged_and_skipped(self):
+        payloads = {
+            'list instead of object': '[]',
+            'event without info_type': '{"event": "INFO"}',
+            'event with unknown sensor type': json.dumps({
+                'event': 'ZONE_EVENT',
+                'zone_event_type': 'ZONE_ADD',
+                'version': 1,
+                'zone': {'type': 'NotASensorType', 'id': '1-1'},
+            }),
+            'control without action': '{"partition_id": 0}',
+        }
+        for klass in (MqttQolsysEventListener, MqttQolsysControlListener):
+            for case, payload in payloads.items():
+                with self.subTest(listener=klass.__name__, case=case):
+                    callback = mock.AsyncMock()
+                    listener = self._listener(klass, callback)
+
+                    # Must not raise into AppDaemon's callback machinery
+                    await listener.event_callback(
+                        'MQTT_MESSAGE', {'topic': 'test_topic', 'payload': payload}, {})
+
+                    callback.assert_not_called()
+
+    async def test_unit_empty_payload_warning_shows_the_data(self):
+        for klass in (MqttQolsysEventListener, MqttQolsysControlListener):
+            with self.subTest(listener=klass.__name__):
+                listener = self._listener(klass, mock.AsyncMock())
+
+                with self.assertLogs('mqtt.listener', level='WARNING') as logs:
+                    await listener.event_callback(
+                        'MQTT_MESSAGE', {'topic': 'test_topic', 'payload': ''}, {})
+
+                self.assertNotIn('{data}', logs.output[0])
+                self.assertIn('test_topic', logs.output[0])
+
+    async def test_unit_default_callback_logs_the_event(self):
+        listener = MqttQolsysEventListener(
+            app=mock.Mock(),
+            namespace='test_namespace',
+            topic='test_topic',
+        )
+        payload = json.dumps({
+            'event': 'ARMING',
+            'arming_type': 'DISARM',
+            'partition_id': 0,
+            'version': 1,
+            'requestID': 'test',
+        })
+
+        with self.assertLogs('qolsys.utils', level='DEBUG') as logs:
+            await listener.event_callback(
+                'MQTT_MESSAGE', {'topic': 'test_topic', 'payload': payload}, {})
+
+        self.assertIn('Logger callback: args=', '\n'.join(logs.output))
+
+
 # test MqttQolsysControlListener
 class TestUnitMqttQolsysControlListener(unittest.IsolatedAsyncioTestCase):
 

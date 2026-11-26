@@ -7,6 +7,7 @@ from qolsys.control import QolsysControl
 from qolsys.events import QolsysEvent
 from qolsys.exceptions import UnknownQolsysControlException
 from qolsys.exceptions import UnknownQolsysEventException
+from qolsys.exceptions import UnknownQolsysSensorException
 from qolsys.utils import defaultLoggerCallback
 
 
@@ -124,7 +125,7 @@ class MqttQolsysEventListener(MqttListener):
 
         event_str = data.get('payload')
         if not event_str:
-            self._logger.warning('Received empty event: {data}')
+            self._logger.warning(f'Received empty event: {data}')
             return
 
         try:
@@ -136,10 +137,16 @@ class MqttQolsysEventListener(MqttListener):
         except UnknownQolsysEventException:
             self._logger.debug(f'Unknown Qolsys event: {data}')
             return
+        except UnknownQolsysSensorException:
+            self._logger.debug(f'Unknown sensor in Qolsys event: {data}')
+            return
+        except Exception:
+            self._logger.exception(f'Unable to parse Qolsys event: {data}')
+            return
 
         try:
             await self._callback(event)
-        except:  # noqa: E722
+        except Exception:
             self._logger.exception(f'Error calling callback for event: {event}')
 
 
@@ -151,7 +158,7 @@ class MqttQolsysControlListener(MqttListener):
 
         control_str = data.get('payload')
         if not control_str:
-            self._logger.warning('Received empty control: {data}')
+            self._logger.warning(f'Received empty control: {safe_data}')
             return
 
         try:
@@ -163,8 +170,11 @@ class MqttQolsysControlListener(MqttListener):
         except UnknownQolsysControlException:
             self._logger.debug(f'Unknown Qolsys control: {safe_data}')
             return
+        except Exception:
+            self._logger.exception(f'Unable to parse Qolsys control: {safe_data}')
+            return
 
         try:
             await self._callback(control)
-        except:  # noqa: E722
+        except Exception:
             self._logger.exception(f'Error calling callback for control: {control}')
