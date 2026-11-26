@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import socket as _socket
 import ssl
 
 from qolsys.actions import QolsysAction
@@ -48,11 +49,41 @@ class QolsysSocket(object):
 
     async def keep_alive(self):
         while 'we need to keep the connection alive':
-            if self._writer is not None:
-                self._logger.debug('Sending keep-alive')
-                self._writer.write('\n'.encode())
-                await self._writer.drain()
+            writer = self._writer
+            if writer is not None:
+                try:
+                    self._logger.debug('Sending keep-alive')
+                    writer.write('\n'.encode())
+                    await writer.drain()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # Never let a failed keep-alive end this task: the
+                    # listener notices the broken connection and reconnects.
+                    self._logger.warning('keep-alive failed; waiting for the '
+                                         'listener to reconnect', exc_info=True)
             await asyncio.sleep(self._keep_alive)
+
+    def _enable_tcp_keepalive(self, writer, idle=60, interval=15, count=4):
+        # Detect a silently dropped panel (Wi-Fi loss, reboot without FIN)
+        # in about idle + interval * count seconds instead of the kernel
+        # default of 15+ minutes, so the listener reconnects promptly.
+        sock = writer.get_extra_info('socket')
+        if sock is None:
+            return
+        try:
+            sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_KEEPALIVE, 1)
+            for name, value in (('TCP_KEEPIDLE', idle),
+                                ('TCP_KEEPINTVL', interval),
+                                ('TCP_KEEPCNT', count)):
+                if hasattr(_socket, name):
+                    sock.setsockopt(_socket.IPPROTO_TCP,
+                                    getattr(_socket, name), value)
+            self._logger.debug('TCP keep-alive enabled '
+                               f'(idle={idle}s interval={interval}s count={count})')
+        except OSError:
+            self._logger.warning('unable to enable TCP keep-alive',
+                                 exc_info=True)
 
     async def listen(self):
         # Replace with https://docs.python.org/3/library/ssl.html#ssl.PROTOCOL_TLS_CLIENT ?
@@ -72,6 +103,7 @@ class QolsysSocket(object):
                 reader, writer = await asyncio.open_connection(
                     *server, ssl=context, server_hostname='')
                 self._writer = writer
+                self._enable_tcp_keepalive(writer)
 
                 await self.send(QolsysActionInfo())
                 await self._connected_callback()
@@ -81,6 +113,7 @@ class QolsysSocket(object):
                     line = await reader.readline()
                     if not line:
                         self._logger.info('Connection closed by the panel, exiting to reset the connection')
+                        delay_reconnect = 1
                         break
 
                     line = line.decode().rstrip('\n')
