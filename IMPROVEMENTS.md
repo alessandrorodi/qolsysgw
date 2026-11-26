@@ -1,7 +1,9 @@
 # qolsysgw code-quality audit (fork: alessandrorodi/qolsysgw)
 
-Branch `improve/code-quality`, cut from `fix/panel-connection-keepalive` (49828bc).
-Audit and fixes: 2026-11-26. Scope: `apps/qolsysgw/` (gateway, `qolsys/*`, `mqtt/*`).
+Branch `improve/code-quality`, cut from `fix/panel-connection-keepalive` (49828bc), with the fork's
+`main` (AGENTS.md, README rewrite) merged in. Audit and fixes: 2026-11-26. Scope: `apps/qolsysgw/`
+(gateway, `qolsys/*`, `mqtt/*`). Follows AGENTS.md; user-visible changes are listed in the README's
+"What's different from upstream".
 
 Hard constraint for every change: MQTT topics, entity IDs, unique IDs and payload
 formats stay byte-for-byte the same. HA entities such as
@@ -16,7 +18,7 @@ Status: **done** (commit) / **left** (on purpose, see reason).
 |---|-------|---------|--------|
 | 1 | `qolsys/socket.py` `send()` | Logged the full action JSON at DEBUG, **including the panel token and the disarm code** (`usercode`). `QolsysAction.redacted` existed for exactly this but was never used. | done 68281b9 |
 | 2 | `mqtt/listener.py` control listener | Logged the raw MQTT control payload at DEBUG, which carries the code typed in HA (with `ha_check_user_code: false`) and the session token. | done 68281b9 |
-| 3 | `qolsys/socket.py` `listen()` | A panel line that is JSON but unexpected (a list, missing `info_type`/`zone_event_type`) or not UTF-8 **dropped the panel connection**, marked every entity unavailable and reconnected. Now logged and skipped. | done ca97547 |
+| 3 | `qolsys/socket.py` `listen()` | A panel line that is JSON but unexpected (a list, missing `info_type`/`zone_event_type`) or not UTF-8 **dropped the panel connection**, marked every entity unavailable and reconnected. Now it is logged and a full summary is requested, which resyncs the state the way a reconnect did. A second bad line within 60 s still reconnects (AGENTS.md fail-safe rule). | done ca97547, 8eaf3ae |
 | 4 | `qolsys/socket.py` `listen()` `finally` | An exception from `disconnected_callback` ended the listener for good (no reconnects until AppDaemon restarted). | done ca97547 |
 | 5 | socket, listener, gateway | Bare `except:` also caught `CancelledError`, so a cancel during a callback or `wait_closed()` was swallowed (an old connection could survive an app reload). | done ca97547, 4374bb5, 09ad880 |
 | 6 | `mqtt/exceptions.py` `MqttException.at` | Property had no `return`: the Last Error sensor got an empty state for MQTT-side errors. | done b8bd183 |
@@ -85,8 +87,8 @@ Command: `pytest --cache-clear tests/unit/ tests/integration/` and `flake8 apps/
 | | Result |
 |---|---|
 | Before (49828bc) | 134 passed, 159 subtests; flake8 clean. Integration tests flaky on Windows (port bug above): one run passed, 2 of 3 runs of `test_gateway_control.py` failed 40/40. |
-| After (this branch) | **153 passed, 183 subtests; flake8 clean** (19 new tests). |
-| MQTT output replay | One scripted session (summary, zone open/close/tamper/update/add, exit/entry delay, arm, alarm, error, secure arm, unknown event, 6 MQTT controls including a rejected code, terminate) run through 49828bc and this branch: **187 publishes and 6 panel messages, byte-identical** after masking the random session token and timestamps. |
+| After (this branch) | **154 passed, 187 subtests; flake8 clean** (20 new tests). |
+| MQTT output replay | One scripted session (summary, zone open/close/tamper/update/add, exit/entry delay, arm, alarm, error, secure arm, unknown event, 6 MQTT controls including a rejected code, terminate) run through 49828bc and this branch: **187 publishes and 6 panel messages, byte-identical** (re-run after 8eaf3ae) after masking the random session token and timestamps. |
 
 Known flake: in `D:\repos\qolsysgw` itself, 1–4 of the 40 `test_gateway_control.py` tests sometimes
 miss their 0.1 s timeouts. The same files copied to a temp folder pass every run, and so does every

@@ -52,7 +52,15 @@ Compared with upstream **v1.7.1**:
 - **The keep-alive no longer dies.** Upstream's keep-alive task stopped for good after a single failed write, for example during a network blip. From then on, the panel dropped the idle connection every ~5 minutes and entities flapped to `unavailable`. The task now survives errors.
 - **Dead connections are detected.** A panel that silently drops off the network (Wi-Fi loss, or a reboot without closing the socket) used to go unnoticed for 15+ minutes while Home Assistant showed stale states. TCP keep-alive now detects it in about 2 minutes, and the gateway reconnects.
 - **No tight reconnect loop.** It now pauses for 1 s after the panel closes the connection.
+- **One odd message no longer drops the connection.** A panel message the gateway can't parse used to disconnect it and mark every entity `unavailable`. Now the message is logged and the gateway asks the panel for a fresh summary. Only a second bad message within 60 s makes it reconnect.
+- **Reconnecting can't stop for good.** An error while handling a disconnect used to end the panel listener until AppDaemon restarted.
+- **Codes and tokens stay out of the logs.** Debug logs printed the panel token and the disarm code for every command sent to the panel, and the code typed in Home Assistant for every control message. Both are now redacted.
+- **No AppDaemon version guessing.** Whether `get_plugin_config()` must be awaited is read from what AppDaemon returns, not guessed from version numbers (upstream [#180](https://github.com/XaF/qolsysgw/issues/180)).
+- **Other apps' logging is left alone.** Upstream set the root logger of the whole AppDaemon process to DEBUG. Only the gateway's own loggers are set now, to the app's `log_level`.
+- **Smaller fixes.** The `last_error` sensor gets its timestamp for MQTT-side errors too. Zone names containing a tab or newline no longer break discovery. Shutdown marks every entity `unavailable` even if one fails.
 - **Upstream's unreleased fix [#212](https://github.com/XaF/qolsysgw/pull/212)** for the `last_error` sensor is included.
+
+MQTT topics, discovery payloads, entity IDs and options are unchanged. The full list of changes and what was left alone is in [IMPROVEMENTS.md](IMPROVEMENTS.md).
 
 
 ## How it works
@@ -69,6 +77,7 @@ Qolsys IQ Panel ──TLS :12345 (Control4)──▶ qolsysgw (AppDaemon) ──
    - A keep-alive is sent every 4 minutes, because the panel times out idle connections at about 5 minutes.
    - TCP keep-alive probes detect a dead link.
    - On any disconnect, entities are marked `unavailable` and the gateway reconnects with backoff (up to 60 s).
+   - A panel message that can't be parsed is logged, and the gateway asks the panel for a fresh summary. A second one within 60 s makes it reconnect.
 
 
 ## Requirements
@@ -314,7 +323,7 @@ qolsys_panel:
 | `Missing mandatory configuration key` / `Cannot use '…' if …` at startup | Missing or conflicting options | See the [configuration reference](#configuration-reference) and the [rules for codes](#rules-for-codes). |
 | No entities appear at all | MQTT discovery prefix or namespace mismatch | Check `discovery_topic` against Home Assistant's `discovery_prefix`, and `mqtt_namespace` against `appdaemon.yaml`. |
 
-To find the cause, look in the **AppDaemon log**. The gateway logs at DEBUG and prints every message it sends and receives.
+To find the cause, look in the **AppDaemon log**. For every message the gateway sends and receives, set `log_level: DEBUG` on the app in `apps.yaml` (the panel token and user codes are redacted).
 
 
 ## For developers and AI agents
