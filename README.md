@@ -1,817 +1,368 @@
-# Qolsys Gateway - `qolsysgw`
+# Qolsys Gateway (`qolsysgw`)
+
+Qolsys Gateway connects a **Qolsys IQ alarm panel** ([2][qolsys-panel-2], [2+][qolsys-panel-2-plus] or [4][qolsys-panel-4]) to **[Home Assistant][hass]**. It runs as an [AppDaemon][appdaemon] app:
+- it holds a connection to the panel over its Control4 interface;
+- it uses [MQTT discovery][hass-mqtt-discovery] to create the panel, partitions and sensors in Home Assistant, and keeps them up to date;
+- it lets you arm, disarm and trigger the alarm from Home Assistant, by hand or in automations.
 
 > [!IMPORTANT]
-> **This is a maintained fork of [XaF/qolsysgw](https://github.com/XaF/qolsysgw).**
-> Upstream development has stalled. As of 2026-11-26:
+> **This is a maintained fork of [XaF/qolsysgw](https://github.com/XaF/qolsysgw).** As of 2026-11-26, upstream development has stalled:
 > - its last merge was on 2026-09-27;
 > - newer fixes ([#213](https://github.com/XaF/qolsysgw/pull/213), [#214](https://github.com/XaF/qolsysgw/pull/214)) are unreviewed;
 > - long-standing connection issues ([#118](https://github.com/XaF/qolsysgw/issues/118), [#183](https://github.com/XaF/qolsysgw/issues/183), [#186](https://github.com/XaF/qolsysgw/issues/186)) are still open.
 >
-> This fork keeps it maintained and stays a drop-in replacement: the configuration, MQTT topics and Home Assistant entities are the same, so switching changes nothing in your setup.
->
-> **Differences from upstream v1.7.1**
-> - The panel keep-alive no longer stops for good after one failed write, which used to make the panel drop the connection every ~5 minutes.
-> - TCP keep-alive detects a silently dropped panel in about 2 minutes, instead of 15+, and reconnects.
-> - It includes upstream's unreleased "last error" sensor fix ([#212](https://github.com/XaF/qolsysgw/pull/212)).
->
-> **Installing from this fork with HACS**
-> 1. HACS → ⋮ → *Custom repositories* → add `https://github.com/alessandrorodi/qolsysgw` with category **AppDaemon**.
-> 2. If you have upstream's *Qolsys Gateway* installed, remove it in HACS first. Your `apps.yaml` isn't touched. Then download *Qolsys Gateway* from this repository.
-> 3. **AppDaemon add-on users:** HACS installs to `/config/appdaemon/apps/`, but the add-on reads apps from its own `addon_configs` folder by default.
->    - Add `app_dir: /homeassistant/appdaemon/apps` under `appdaemon:` in `appdaemon.yaml`.
->    - Keep `apps.yaml` in that folder.
->    - Otherwise HACS updates never reach the running app.
-> 4. There are no tagged releases yet, so HACS tracks the `main` branch.
->
-> Contributors: see [AGENTS.md](AGENTS.md). All credit for the original project goes to Raphaël Beamonte ([@XaF](https://github.com/XaF)) and its contributors; the MIT license is unchanged.
+> The fork is a **drop-in replacement**. It uses the same `apps.yaml` options, MQTT topics and Home Assistant entities, so switching changes nothing in your setup. See [what's different](#whats-different-from-upstream) and [how to install it](#2-install-qolsys-gateway).
 
-![build](https://github.com/XaF/qolsysgw/actions/workflows/build.yaml/badge.svg)
-![hacs validation](https://github.com/XaF/qolsysgw/actions/workflows/hacs-validation.yaml/badge.svg)
-[![latest release](https://img.shields.io/github/v/release/XaF/qolsysgw?logo=github&sort=semver)](https://github.com/XaF/qolsysgw/releases)
-
-Qolsys Gateway (`qolsysgw`) is an [AppDaemon][appdaemon]
-automation that serves as a gateway between a Qolsys IQ Panel
-([2][qolsys-panel-2], [2+][qolsys-panel-2-plus] or [4][qolsys-panel-4])
-and [Home Assistant][hass]. Qolsys Gateway works by establishing a connection
-to your Qolsys Panel and uses the [MQTT integration of Home Assistant][hass-mqtt].
-It takes advantages of the [MQTT discovery][hass-mqtt-discovery]
-feature (automatically enabled when you setup the integration) to declare the
-device, alarm control panels (for each partition) and different sensors, and
-keep them up to date with the information coming from the panel, while
-providing you with the means to arm, disarm or trigger your alarm directly
-from Home Assistant, manually or through automations.
-
-
-- [How It Works](#how-it-works)
+**Contents**
+- [At a glance](#at-a-glance)
+- [What's different from upstream](#whats-different-from-upstream)
+- [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Installation](#installation)
-   - [Installing Home Assistant](#installing-home-assistant)
-   - [Installing an MQTT Broker](#installing-an-mqtt-broker)
-   - [Installing AppDaemon](#installing-appdaemon)
-   - [Installing HACS (optional, recommended)](#installing-hacs-optional-recommended)
-   - [Installing Qolsys Gateway](#installing-qolsys-gateway)
-      - [With HACS (recommended)](#with-hacs-recommended)
-      - [Manually](#manually)
-- [Configuration](#configuration)
-   - [Configuring the MQTT integration in Home Assistant](#configuring-the-mqtt-integration-in-home-assistant)
-   - [Configuring your Qolsys IQ Panel](#configuring-your-qolsys-iq-panel)
-   - [Configuring Qolsys Gateway](#configuring-qolsys-gateway)
-      - [Required configuration](#required-configuration)
-      - [Optional configuration related to the Qolsys Panel itself](#optional-configuration-related-to-the-qolsys-panel-itself)
-      - [Optional configuration related to the representation of the panel in Home Assistant](#optional-configuration-related-to-the-representation-of-the-panel-in-home-assistant)
-      - [Optional configuration related to MQTT & AppDaemon](#optional-configuration-related-to-mqtt--appdaemon)
-- [Other documentation](#other-documentation)
-- [Acknowledgements and thanks](#acknowledgements-and-thanks)
+  - [1. Prerequisites](#1-prerequisites)
+  - [2. Install Qolsys Gateway](#2-install-qolsys-gateway)
+  - [3. Enable Control4 on the panel](#3-enable-control4-on-the-panel)
+  - [4. Configure `apps.yaml`](#4-configure-appsyaml)
+  - [5. Restart and verify](#5-restart-and-verify)
+- [Configuration reference](#configuration-reference)
+- [Entities and control commands](#entities-and-control-commands)
+- [Troubleshooting](#troubleshooting)
+- [For developers and AI agents](#for-developers-and-ai-agents)
+- [Acknowledgements and license](#acknowledgements-and-license)
 
 
-## How It Works
+## At a glance
 
-Qolsys Gateway is an [async application][asyncio] and has a few parallel
-workflows:
+| | |
+|---|---|
+| **Runs as** | AppDaemon app: `module: gateway`, `class: QolsysGateway` (in `apps.yaml`) |
+| **Panel connection** | Control4 protocol over TLS, TCP port `12345`, authenticated with the panel's *secure token* |
+| **Home Assistant connection** | MQTT, through AppDaemon's MQTT plugin, using Home Assistant MQTT discovery |
+| **Supported panels** | IQ Panel 2 / 2+ (software ≥ 2.5.3), IQ Panel 4 (software ≥ 4.1) |
+| **Entities created** | One `alarm_control_panel` per partition, one `binary_sensor` per zone/sensor, and `sensor.<panel_unique_id>_last_error` |
+| **Default MQTT topics** | Events: `qolsys/qolsys_panel/event`. Control: `homeassistant/alarm_control_panel/qolsys_panel/set` |
+| **Connection health** | App-level keep-alive every 4 min. TCP keep-alive detects a dead link in ~2 min, then it reconnects automatically. Entities go `unavailable` while disconnected. |
+| **License** | MIT |
 
-1. The communication with the Qolsys Panel
 
-   1. Qolsys Gateway connects to your Qolsys Panel using the configured
-      information (hostname, token, port), thanks to a Control4 interface
+## What's different from upstream
 
-   2. As soon as the connection is established, Qolsys Gateway requests
-      from the panel the information on the current state of the panel,
-      its partitions and sensors
+Compared with upstream **v1.7.1**:
 
-   3. Qolsys Gateway listens for messages from the panel, and calls a
-      callback method everytime a message can be parsed to an executable
-      action; the callback will push that message in an MQTT thread _(that
-      step is not mandatory but doing that loop allows to debug the
-      application from Home Assistant by sending events directly in MQTT)_
+- **The keep-alive no longer dies.** Upstream's keep-alive task stopped for good after a single failed write, for example during a network blip. From then on, the panel dropped the idle connection every ~5 minutes and entities flapped to `unavailable`. The task now survives errors.
+- **Dead connections are detected.** A panel that silently drops off the network (Wi-Fi loss, or a reboot without closing the socket) used to go unnoticed for 15+ minutes while Home Assistant showed stale states. TCP keep-alive now detects it in about 2 minutes, and the gateway reconnects.
+- **No tight reconnect loop.** It now pauses for 1 s after the panel closes the connection.
+- **Upstream's unreleased fix [#212](https://github.com/XaF/qolsysgw/pull/212)** for the `last_error` sensor is included.
 
-   4. Every 4 minutes, a keep-alive message is sent to the connection,
-      in order to avoid the panel from disconnecting Qolsys Gateway
 
-2. The communications with MQTT
+## How it works
 
-   1. Qolsys Gateway listens to an `event` topic, when a message is received,
-      we update the state of the panel according to the event (it can be
-      updating the sensors, the partitions or the panel itself). Messages in
-      that topic are the messages that come from the Qolsys Panel, and that
-      we intepret as change to the state of the panel. In general, with the
-      update, we will trigger a few MQTT messages to be sent to update the
-      status of the element at the source of the event in Home Assistant.
+```
+Qolsys IQ Panel ──TLS :12345 (Control4)──▶ qolsysgw (AppDaemon) ──MQTT──▶ Home Assistant
+                ◀───── arm / disarm ──────                       ◀─────── control topic
+```
 
-   2. Qolsys Gateway also listens to a `control` topic, when a message is
-      received, we communicate the action to perform to the Qolsys Panel.
-      Messages in that topic are coming from Home Assistant as reactions
-      to service calls on the `alarm_control_panel` entities, or of manually
-      configured actions. They can be used to arm or disarm the system,
-      or even to trigger the alarm on the device.
+1. **Panel connection.** The gateway opens a TLS connection to the panel using `panel_host`, `panel_port` and `panel_token`, then asks for a full summary of the panel, its partitions and its sensors.
+2. **Panel events go to MQTT.** Every message from the panel is parsed and published on the **event topic**. The gateway listens to that same topic to update its state and publish Home Assistant discovery, state and availability messages. Because events take this loop, you can debug by publishing events to MQTT by hand.
+3. **Home Assistant commands go to the panel.** Service calls on the `alarm_control_panel` entities (arm, disarm, trigger) arrive on the **control topic**, carrying a session token. The gateway checks them and forwards the action to the panel.
+4. **Staying connected.**
+   - A keep-alive is sent every 4 minutes, because the panel times out idle connections at about 5 minutes.
+   - TCP keep-alive probes detect a dead link.
+   - On any disconnect, entities are marked `unavailable` and the gateway reconnects with backoff (up to 60 s).
 
 
 ## Requirements
 
-- A Qolsys IQ Panel 2 or 2+ (software version 2.5.3 or greater), or 4
-  (software version 4.1 or greater),
-  for which you have the **dealer code** (defaults to `2222`). In some cases,
-  the _installer code_ (defaults to `1111`) might be sufficient, but in my
-  experience, it was not, as the required menus were not visible.
+- **A Qolsys IQ Panel 2/2+ (software ≥ 2.5.3) or 4 (software ≥ 4.1)**, plus its **dealer code** (default `2222`). The installer code (default `1111`) is sometimes enough, but often the required menus aren't visible with it.
+- **Home Assistant** with an **MQTT broker** and the **MQTT integration**.
+- **AppDaemon** with the **HASS** and **MQTT** plugins configured.
+- **HACS**, optional but recommended for updates.
 
-- Understanding that this automation is not part of the core of Home Assistant
-  and is thus not officially supported by Home Assistant. By using it, you
-  agree that neither Home Assistant nor myself are responsible for any issues
-  with your Home Assistant configuration, loss of data, or whatever could be
-  caused by using Qolsys Gateway. Setting up Qolsys Gateway requires enabling
-  the Control4 protocol on your Qolsys Panel, which may open to security issues
-  and someone taking over control of your alarm system, so please be aware of
-  what you are doing, and only do it if you are ready to take those risks.
+> [!WARNING]
+> This is a community project. It is not part of, or supported by, Home Assistant, and it is provided as is.
+>
+> Enabling the Control4 interface on your panel lets anything that has the secure token control your alarm system. Keep the token secret, and regenerate it if it ever leaks (see [step 3](#3-enable-control4-on-the-panel)).
 
 
 ## Installation
 
-Installing Qolsys Gateway requires the following steps.
+### 1. Prerequisites
 
+1. **Home Assistant:** see the [installation docs][hass-install].
+2. **MQTT broker:** see [Home Assistant's broker docs][hass-mqtt-broker]. On Home Assistant OS, the *Mosquitto broker* add-on is the usual choice; with Docker, use [`eclipse-mosquitto`][mqtt-docker]. Set a username and password.
+3. **MQTT integration in Home Assistant:** *Settings → Devices & services → Add integration → MQTT*, then enter your broker's host, port and credentials.
+4. **AppDaemon:** on Home Assistant OS, use the *AppDaemon* add-on. Otherwise follow [AppDaemon's install docs][appdaemon-install] or use the [`acockburn/appdaemon`][appdaemon-docker] image. Configure the [HASS plugin][appdaemon-hass-plugin] and the [MQTT plugin][appdaemon-mqtt-plugin].
 
-### Installing Home Assistant
-
-You can get to the [Home Assistant documentation for installation][hass-install]
-page in order to setup Home Assistant for your needs.
-
-
-### Installing an MQTT Broker
-
-You will require a working MQTT broker alongside your Home Assistant
-installation. Home Assistant provides [documentation on how to install
-and configure an MQTT broker][hass-mqtt-broker].
-If you wish to use MQTT through a docker deployment, you can use the
-[`eclipse-mosquitto` docker image][mqtt-docker].
-If you can, setup a username and password to secure your broker even more.
-
-
-### Installing AppDaemon
-
-Qolsys Gateway is an AppDaemon automation, which means it depends on a
-working and running version of AppDaemon, connected to your Home Assistant.
-You can find all the resources necessary in AppDaemon's documentation about
-how to [install AppDaemon][appdaemon-install] and how to
-[configure it with the HASS plugin][appdaemon-hass-plugin] for communicating
-with Home Assistant, and [with the MQTT plugin][appdaemon-mqtt-plugin]
-for communicating with your MQTT broker.
-
-If you wish to use AppDaemon through a docker deployment, you can use the
-[`acockburn/appdaemon` docker image][appdaemon-docker].
-
-<details><summary>See an example of <code>appdaemon.yaml</code></summary>
+<details><summary>Example <code>appdaemon.yaml</code></summary>
 
 ```yaml
 appdaemon:
-  time_zone: "America/New_York" # Adapt this to your actual timezone
-
-  # All three of those might be already filled for you, or you set the
-  # values here, or use the secrets.yaml file to setup the values
+  time_zone: "America/New_York"   # your time zone
   latitude: !secret latitude
   longitude: !secret longitude
   elevation: !secret elevation
+  # AppDaemon add-on + HACS only. See "AppDaemon add-on users" below:
+  # app_dir: /homeassistant/appdaemon/apps
 
   plugins:
-    # If using the add-on in Home Assistant, that plugin will already be
-    # enabled; when using the docker container, you will have to add it here
-    HASS:
+    HASS:                         # already set up for you in the add-on
       type: hass
       ha_url: "http://homeassistant:8123"
-      token: !secret ha_token # The token you get from home assistant
-
-    # And we need to add the MQTT plugin
+      token: !secret ha_token
     MQTT:
       type: mqtt
-      namespace: mqtt # We will need that same value in the apps.yaml configuration
-      client_host: mosquitto # The IP address or hostname of the MQTT broker
-      client_port: 1883 # The port of the MQTT broker, generally 1883
-
-      # Only if you have setup an authenticated connection, otherwise skip those:
-      client_user: appdaemon # The username
-      client_password: !secret mqtt_password # The password
+      namespace: mqtt             # must match `mqtt_namespace` in apps.yaml (default: mqtt)
+      client_host: core-mosquitto # your broker (e.g. `mosquitto` in Docker)
+      client_port: 1883
+      client_user: appdaemon      # only if your broker requires authentication
+      client_password: !secret mqtt_password
 ```
 </details>
 
-
-### Installing HACS (optional, recommended)
-
-HACS is the Home Assistant Community Store and allows for community integrations and
-automations to be updated cleanly and easily from the Home Assistant web user interface.
-If it is simple to install Qolsys Gateway without HACS, keeping up to date requires
-manual steps that HACS will handle for you: you will be notified of updates, and they
-can be installed by a click on a button.
-
-If you want to use HACS, you will have to follow [their documentation on how to install HACS][hacs-install].
-
-
-### Installing Qolsys Gateway
-
-Installing Qolsys Gateway is pretty simple once all the applications above
-are setup. You can either follow the path using HACS (a bit more steps initially,
-easier on the longer run) or use the manual setup approach.
+### 2. Install Qolsys Gateway
 
 #### With HACS (recommended)
 
-To install Qolsys Gateway with HACS, you will need to make sure that you enabled
-AppDaemon automations in HACS, as these are not enabled by default:
+1. **Enable AppDaemon apps in HACS** (they're off by default): *Settings → Devices & services → HACS → Configure*, tick **Enable AppDaemon apps discovery & tracking**, and submit. On a fresh HACS install, wait until it has finished fetching repositories.
+2. **Add this fork:** *HACS → ⋮ → Custom repositories*. Enter `https://github.com/alessandrorodi/qolsysgw` with category **AppDaemon**, then click *Add*.
+3. **Remove upstream's version if you had it:** *HACS → Qolsys Gateway (XaF) → ⋮ → Remove*. Your `apps.yaml` is not touched.
+4. **Download** *Qolsys Gateway* from `alessandrorodi/qolsysgw`. The fork has no tagged releases yet, so HACS tracks the `main` branch.
 
-1. Click on `Configuration` on the left menu bar in Home Assistant Web UI
-2. Select `Devices & Services`
-3. Select `Integrations`
-4. Find `HACS` and click on `Configure`
-5. In the window that opens, make sure that `Enable AppDaemon apps discovery & tracking`
-   is checked, or check it and click `Submit`
-6. If you just enabled this (or just installed HACS), you might have to wait a few minutes
-   as all repositories are being fetched; you might hit a GitHub rate limit, which might
-   then require you to wait a few hours for HACS to be fully configured. In this case,
-   you won't be able to proceed to the next steps until HACS is ready.
-
-Now, to install Qolsys Gateway with HACS, follow these steps:
-
-1. Click on `HACS` on the left menu bar in Home Assistant Web UI
-2. Click on `Automations` in the right panel
-3. Click on `Explore & download repositories` in the bottom right corner
-4. Search for `qolsysgw`, and click on `Qolsys Gateway` in the list that appears
-5. In the bottom right corner of the panel that appears, click on
-   `Download this repository with HACS`
-6. A confirmation panel will appear, click on `Download`, and wait for HACS to
-   proceed with the download
-6. Qolsys Gateway is now installed, and HACS will inform you when updates are available
-
+> [!IMPORTANT]
+> **AppDaemon add-on users:** HACS installs apps into `/config/appdaemon/apps/`. The AppDaemon add-on (v0.15+) reads apps from its own folder by default (`/addon_configs/<slug>/apps/`), so HACS downloads and updates **never reach the running app**. Fix it once:
+> 1. Add `app_dir: /homeassistant/appdaemon/apps` under `appdaemon:` in the add-on's `appdaemon.yaml`.
+> 2. Put your `apps.yaml` in `/config/appdaemon/apps/`, next to `qolsysgw/`.
+> 3. Restart the AppDaemon add-on. Its log should say `Using /homeassistant/appdaemon/apps as app_dir`.
 
 #### Manually
 
-Installing Qolsys Gateway manually can be summarized by putting the content of the
-`apps/` directory of this repository (the `qolsysgw/` directory) into the `apps/`
-directory of your AppDaemon installation.
+Copy `apps/qolsysgw/` from this repository into your AppDaemon `apps/` directory, next to `apps.yaml`. To update, replace the folder and restart AppDaemon.
 
-For instance, if your Home Assistant configuration directory is in `/hass/config/`,
-you most likely have AppDaemon setup in `/hass/config/appdaemon/`, and you can thus
-put `qolsysgw/` into `/hass/config/appdaemon/apps/`.
+### 3. Enable Control4 on the panel
 
+Skip this step if you already have the panel's Control4 *secure token*.
 
-## Configuration
+1. <details><summary><strong>Connect the panel to Wi-Fi</strong> (if not already)</summary>
 
-### Configuring the MQTT integration in Home Assistant
+   *Settings → Advanced Settings* (installer or dealer code) *→ Wi-Fi*. Tick *Enable Wi-Fi*, pick your network and enter the password.
 
-The MQTT integration of Home Assistant needs to be configured with your
-MQTT broker in order for Qolsys Gateway to work. If you haven't setup the
-MQTT integration yet, you can do so with the following steps:
-
-1. Click on `Configuration` on the left menu bar in Home Assistant Web UI
-2. Select `Devices & Services`
-3. Select `Integrations`
-4. Click on `Add Integration` in the bottom right corner
-5. Search for `MQTT`, and click on the MQTT integration
-6. Fill in the information as configured for your MQTT broker (hostname,
-   port, and username and password if setting things up with an
-   authenticated connection)
-7. Click on `Submit`, Home Assistant will try and connect to the MQTT broker,
-   and the integration will be setup upon success.
-
-
-### Configuring your Qolsys IQ Panel
-
-If you already have the Control4 token for your Qolsys IQ Panel, you can
-skip that step. If you do not understand what that sentence is about, you
-definitely need to go through that step.
-
-Qolsys Gateway communicates with your Qolsys Panel using a protocol that
-exists for communications with Control4 automation. That protocol is not
-enabled on your Qolsys Panel by default, so we will need to enable it and
-note the token that will be provided to us.
-
-To enable the feature and get your secure token, you will need to:
-
-1. <details><summary>Connect your Qolsys Panel to your WiFi network (if not already done)</summary>
-
-   1. Swipe down from the top menu bar and select `Settings`.
-   2. Touch `Advanced Settings` and use either the _installer_ code or
-      the _dealer_ code (you might have access with the main user code, too).
-   3. Touch `Wi-Fi`.
-   4. Check the `Enable Wi-Fi` box if not already active.
-   5. Available networks will appear in a list.
-   6. Touch the desired network and use the keyboard to type the password (if required).
-
-   <p></p>
-
-   <p align="center">
-     <img src="./docs/images/qolsys-connecting-to-wifi.png"
-          alt="Qolsys documentation to connect to WiFi" width="738" />
-   </p>
-
+   <p align="center"><img src="./docs/images/qolsys-connecting-to-wifi.png" alt="Qolsys documentation: connecting to Wi-Fi" width="738" /></p>
    </details>
 
-1. <details><summary>Enable 3rd party connections</summary>
+2. <details><summary><strong>Enable 3rd-party connections and reveal the token</strong></summary>
 
-   1. Swipe down from the top menu bar and select `Settings`.
-   2. Touch `Advanced Settings` and use the _dealer_ code (you **might** have
-      access with the _installer_ code, too).
-   3. Touch `Installation`.
-   4. Touch `Devices`.
-   5. Touch `Wi-Fi Devices`.
-   6. Touch `3rd Party Connections`.
-   7. Check the `Control4` box to enable 3rd Party Connections.
-   8. The panel will reboot in order to apply the change.
-   9. Come back to the same menu once the reboot is done.
-   10. Touch `Reveal secure token` and note the token that the panel is
-       providing you, we will need it to configure Qolsys Gateway.
-   11. If you ever leak that token, come back to this menu and touch
-       `Regenerate secure token` in order to make sure that nobody can
-       get access to control your alarm system.
+   1. *Settings → Advanced Settings* (dealer code; the installer code *might* work) *→ Installation → Devices → Wi-Fi Devices → 3rd Party Connections*.
+   2. Tick **Control4**. The panel reboots.
+   3. Come back to the same menu and tap **Reveal secure token**. Note it: this is your `panel_token`.
+   4. If the token ever leaks, tap **Regenerate secure token** and update `panel_token`.
 
-   <p></p>
-
-   <p align="center">
-     <img src="./docs/images/qolsys-3rd-party-connections.png"
-          alt="Qolsys documentation for 3rd party connections" width="738">
-   </p>
-
+   <p align="center"><img src="./docs/images/qolsys-3rd-party-connections.png" alt="Qolsys documentation: 3rd party connections" width="738" /></p>
    </details>
 
+> [!TIP]
+> Give the panel a fixed IP address (a DHCP reservation on your router) so that `panel_host` never changes.
 
-### Configuring Qolsys Gateway
+### 4. Configure `apps.yaml`
 
-Qolsys Gateway needs to be configured in the `apps.yaml` file of AppDaemon.
-If your Home Assistant configuration directory is in `/hass/config/`, and
-AppDaemon in `/hass/config/appdaemon/`, you will find this file in
-`/hass/config/appdaemon/apps/apps.yaml` (next to the `qolsysgw/` directory
-we moved here previously).
+The minimum configuration is:
+
+```yaml
+qolsys_panel:            # app name; any unique name works (one per panel)
+  module: gateway        # do not change
+  class: QolsysGateway   # do not change
+  panel_host: 192.168.1.50          # panel IP or hostname, reachable from AppDaemon
+  panel_token: !secret qolsys_token # the Control4 secure token from step 3
+```
+
+Most people also set `panel_user_code`, so that Home Assistant can disarm the panel. See the [configuration reference](#configuration-reference) and the [rules for codes](#rules-for-codes).
+
+### 5. Restart and verify
+
+Restart AppDaemon, then check:
+
+1. **The AppDaemon log** shows `Establishing connection to <panel_host>:12345`, then `TCP keep-alive enabled`, then panel events. A repeating `error while listening` or `Connection closed by the panel` points to a wrong host or token, or a network problem (see [Troubleshooting](#troubleshooting)).
+2. **Home Assistant** has a **Qolsys Panel** device under *Settings → Devices & services → MQTT*, with an `alarm_control_panel` per partition and a `binary_sensor` per sensor. None of them should be `unavailable`.
 
 
-#### Required configuration
+## Configuration reference
 
-The minimum configuration to use Qolsys Gateway is the following:
+All options go under your app's key in `apps.yaml`. `null` means the option is unset.
+
+### Panel connection
+
+| Option | Default | Description |
+|---|---|---|
+| `panel_host` | **required** | Hostname or IP of the panel. Must be reachable from AppDaemon. |
+| `panel_token` | **required** | Control4 secure token from the panel ([step 3](#3-enable-control4-on-the-panel)). |
+| `panel_port` | `null` (= `12345`) | Control4 port. Only change it for NAT or port-forwarding setups. |
+| `panel_mac` | `null` | Panel MAC address. Used to link the Home Assistant device with other integrations, such as your router. If unset, it's resolved with ARP, which needs the `arp` tool and host networking. Set it explicitly when AppDaemon runs in a container. |
+
+### Arming behaviour
+
+| Option | Default | Description |
+|---|---|---|
+| `arm_away_exit_delay` | `null` | Exit delay in seconds when arming away from Home Assistant. `0` arms instantly; `null` uses the panel's default. Note: with *Auto Stay* enabled on the panel, an exit delay with no door opened or closed results in *Arm Stay*. |
+| `arm_stay_exit_delay` | `null` | Same as above, for arming stay. |
+| `arm_away_bypass` | `null` | Bypass open sensors when arming away from Home Assistant. `true` always bypasses, `false` never does, and `null` lets the panel decide. Bypassed sensors are ignored until the next arming. |
+| `arm_stay_bypass` | `null` | Same as above, for arming stay. |
+| `arm_type_custom_bypass` | `arm_away` | Mode used for Home Assistant's `ARM_CUSTOM_BYPASS`: `arm_away` or `arm_stay`. It always bypasses open sensors. |
+
+### Codes and the Home Assistant UI
+
+| Option | Default | Description |
+|---|---|---|
+| `panel_user_code` | `null` | A valid panel user code that the gateway sends to disarm, and to arm when *secure arm* is on. Use a dedicated user code so you can rotate it. |
+| `ha_user_code` | `null` | A different code to type in Home Assistant than the panel code. Numeric codes show a keypad; other codes show a text box. |
+| `ha_check_user_code` | `true` | `true`: Home Assistant checks the code locally, so it never travels over MQTT. `false`: the code is sent to the gateway, which checks it. |
+| `code_arm_required` | `false` | Require a code to arm. |
+| `code_disarm_required` | `false` | Require a code to disarm. |
+| `code_trigger_required` | `false` | Require a code to trigger the alarm. |
+| `default_trigger_command` | `null` (= `TRIGGER`) | Command sent when you trigger from Home Assistant: `TRIGGER`, `TRIGGER_AUXILIARY`, `TRIGGER_FIRE` or `TRIGGER_POLICE` ([details](./docs/qolsysgw-control-commands.md)). |
+
+#### Rules for codes
+
+These rules are enforced at startup by `qolsys/config.py`:
+
+- **Without `panel_user_code`:**
+  - `ha_user_code`, `code_arm_required` and `code_trigger_required` are **errors**, because the panel can't check codes on arm or trigger.
+  - `ha_check_user_code` is forced to `false`.
+  - `code_disarm_required` is forced to `true`. The code typed in Home Assistant is what gets sent to the panel to disarm.
+- **With `panel_user_code`:** Home Assistant (or the gateway, if `ha_check_user_code: false`) checks the typed code against `ha_user_code` if it's set, otherwise against `panel_user_code`. The gateway always disarms the panel with `panel_user_code`.
+
+### Entities
+
+| Option | Default | Description |
+|---|---|---|
+| `panel_unique_id` | `qolsys_panel` | Base unique ID for the device and every entity. Change it **before** first use, or when running several panels. Changing it later creates new entities. |
+| `panel_device_name` | `Qolsys Panel` | Device name advertised to Home Assistant. You can rename it in the UI afterwards. |
+| `default_sensor_device_class` | `safety` | Device class for panel sensor types that the gateway doesn't map explicitly. With `null`, unmapped sensors are not created. |
+| `enable_static_sensors_by_default` | `false` | Enable sensors the panel never updates, such as Bluetooth presence, by default. You can still enable or disable each one in Home Assistant. |
+
+### MQTT and AppDaemon
+
+| Option | Default | Description |
+|---|---|---|
+| `mqtt_namespace` | `mqtt` | AppDaemon MQTT plugin namespace. Must match `namespace:` in `appdaemon.yaml`. |
+| `mqtt_retain` | `true` | Retain availability and state messages, so Home Assistant gets them even if it subscribes late. AppDaemon's MQTT `birth_topic` and `will_topic` must be the same, so that AppDaemon going offline also marks the entities offline. |
+| `discovery_topic` | `homeassistant` | Home Assistant MQTT discovery prefix. Must match `discovery_prefix` in Home Assistant. |
+| `control_topic` | `{discovery_topic}/alarm_control_panel/{panel_unique_id}/set` | Topic for commands from Home Assistant. `{discovery_topic}` and `{panel_unique_id}` are substituted. |
+| `event_topic` | `qolsys/{panel_unique_id}/event` | Topic where panel events are published and read back. `{panel_unique_id}` is substituted. |
+| `user_control_token` | `null` | A fixed token accepted on the control topic in addition to the session token. Use it to send [control commands](./docs/qolsysgw-control-commands.md) from your own automations. `null` disables it. |
+
+<details><summary>Full example with every option</summary>
 
 ```yaml
 qolsys_panel:
   module: gateway
   class: QolsysGateway
-  panel_host: <qolsys_panel_host_or_ip>
-  panel_token: <qolsys_secure_token>
+
+  # Panel connection
+  panel_host: 192.168.1.50
+  panel_token: !secret qolsys_token
+  panel_port: 12345
+  panel_mac: aa:bb:cc:dd:11:22
+
+  # Arming behaviour
+  arm_away_exit_delay: 0          # automations arm instantly
+  arm_stay_exit_delay: null       # panel default
+  arm_away_bypass: true
+  arm_stay_bypass: false
+  arm_type_custom_bypass: arm_away
+
+  # Codes and the Home Assistant UI
+  panel_user_code: !secret qolsys_user_code
+  ha_user_code: null
+  ha_check_user_code: true
+  code_arm_required: false
+  code_disarm_required: true
+  code_trigger_required: false
+  default_trigger_command: TRIGGER_POLICE
+
+  # Entities
+  panel_unique_id: qolsys_panel
+  panel_device_name: Qolsys Panel
+  default_sensor_device_class: safety
+  enable_static_sensors_by_default: false
+
+  # MQTT and AppDaemon
+  mqtt_namespace: mqtt
+  mqtt_retain: true
+  discovery_topic: homeassistant
+  control_topic: "{discovery_topic}/alarm_control_panel/{panel_unique_id}/set"
+  event_topic: "qolsys/{panel_unique_id}/event"
+  user_control_token: null
 ```
-
-With:
-
-- **qolsys_panel:** the name of the application for AppDaemon. You can run
-  multiple instances of Qolsys Gateway, each with a different Qolsys Panel,
-  if you ever need so. See the configuration options below, specifically
-  `panel_unique_id`, to be able to configure multiple devices.
-- **module**: the main module from which QolsysGateway will be loaded.
-  This parameter is mandatory and **cannot be changed** as it references
-  the `qolsysgw/gateway.py` file.
-- **class**: the name of the class that will be loaded by AppDaemon for
-  that automation. This parameter is mandatory and **cannot be changed** as
-  it references the `QolsysGateway` class in the `qolsysgw/gateway.py` file.
-- **panel_host:** the hostname or IP address of your Qolsys Panel, as
-  connected to your network. That hostname or IP address must, of course, be
-  accessible from the server running AppDaemon.
-- **panel_token:** the secure token we got from enabling Control4 on the
-  Qolsys Panel.
+</details>
 
 
-#### Optional configuration related to the Qolsys Panel itself
+## Entities and control commands
 
-- <details><summary><strong>panel_port:</strong> the port to use to connect to your Qolsys Panel with the
-  Control4 protocol. This is not really configurable on the panel itself,
-  but available as an option if needed (for instance, for NAT needs).
-  Defaults to <code>12345</code>.</summary>
+- **[Entities and attributes](./docs/qolsysgw-entities.md).** Covers the `last_error` sensor, and the partition attributes `secure_arm`, `alarm_type`, `last_error_*` and `disarm_failed`. It also lists the per-sensor attributes.
+- **[Control commands](./docs/qolsysgw-control-commands.md).** Covers `DISARM`, `ARM_AWAY`, `ARM_HOME`, `ARM_NIGHT`, `ARM_VACATION`, `ARM_CUSTOM_BYPASS` and the `TRIGGER*` commands, with their payloads for the control topic.
+- **[Known panel interactions](./docs/qolsys-panel-interactions.md).** Documents the raw Control4 messages and events.
 
-  ```yaml
-  qolsys_panel:
-    # ...
-    panel_port: 4242 # use the port 4242
-    # ...
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Entities flip to `unavailable` every few minutes | Keep-alive stopped. This is upstream's bug, and the fork fixes it. | Make sure you're running this fork, then restart AppDaemon. The log should show `TCP keep-alive enabled`. |
+| `error while listening` repeats; nothing connects | Wrong `panel_host`, Control4 disabled, or the token changed | Ping the panel from the AppDaemon host. Re-check [step 3](#3-enable-control4-on-the-panel), and update `panel_token` if it was regenerated. |
+| HACS shows the update as installed, but the old code still runs | The AppDaemon add-on reads a different apps folder | Set `app_dir`; see [AppDaemon add-on users](#with-hacs-recommended). |
+| `Error trying to get the mac address` in the log; the device has no MAC in Home Assistant | No `arp` tool or host networking in the container (harmless) | Set `panel_mac` explicitly. |
+| Disarm fails, and the partition's `last_error_desc` says `Invalid usercode` | `panel_user_code` isn't a valid panel user | Add the code as a user on the panel, or fix `panel_user_code`. |
+| `Missing mandatory configuration key` / `Cannot use '…' if …` at startup | Missing or conflicting options | See the [configuration reference](#configuration-reference) and the [rules for codes](#rules-for-codes). |
+| No entities appear at all | MQTT discovery prefix or namespace mismatch | Check `discovery_topic` against Home Assistant's `discovery_prefix`, and `mqtt_namespace` against `appdaemon.yaml`. |
+
+To find the cause, look in the **AppDaemon log**. The gateway logs at DEBUG and prints every message it sends and receives.
+
+
+## For developers and AI agents
+
+Read **[AGENTS.md](AGENTS.md)** before changing anything. It covers the repository layout, the rules, the test commands that match CI, syncing with upstream, and deployment. The essentials:
+
+- **`main` is deployed.** HACS users track `main`, so every merge is a release. Work on a branch and open a PR.
+- **The external contract is frozen.** MQTT topics, discovery payloads, `unique_id`s and entity IDs, `apps.yaml` option names and defaults, and panel messages must stay stable without explicit sign-off.
+- **Where things live:**
+
+  | File | What it handles |
+  |---|---|
+  | `apps/qolsysgw/gateway.py` | The app entry point |
+  | `qolsys/config.py` | Options, defaults and the [code rules](#rules-for-codes) |
+  | `qolsys/socket.py` | Panel connection, keep-alive and reconnect |
+  | `qolsys/events.py`, `qolsys/actions.py` | Panel protocol |
+  | `mqtt/updater.py` | Discovery, state and availability payloads |
+  | `mqtt/listener.py` | Event and control topics |
+
+- **Tests:**
+
+  ```bash
+  pip install -r tests/requirements.txt flake8 pytest pytest-subtests pytest-clarity
+  flake8 apps/ tests/
+  pytest --cache-clear tests/unit/ tests/integration/
   ```
-  </details>
 
-- <details><summary><strong>panel_mac:</strong> the mac address of your Qolsys Panel.
-  This is something you can find from your router, and might allow you to link the
-  device created in Home Assistant by Qolsys Gateway to other entries related to your
-  Panel. Not used by default, and Qolsys Gateway will try to resolve the mac address
-  using ARP - which does not work when using appdaemon in docker, except if using the
-  host network mode -, or ignore it entirely if not possible.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    panel_mac: aa:bb:cc:dd:11:22
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>panel_user_code:</strong> the code to send to your
-  Qolsys Panel to disarm your system (and arm when in secure arm mode). This needs
-  to be a valid user code added to your Qolsys Panel. It is recommended to use a
-  distinct user code if setup, so you have the ability to roll it as needed.
-  If unset (or <code>null</code>), you will not be able to disarm your alarm system
-  without providing a code in Home Assistant.
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    panel_user_code: 1234 # there is a code '1234' allowing me to disarm my Qolsys Panel
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>arm_away_exit_delay:</strong> the delay to set
-  when arming away through Qolsys Gateway. Setting the value to
-  <code>0</code> will instantly arm the alarm system. Setting to
-  <code>null</code> will let the panel use its default value. Setting
-  to any other positive value will set that delay. This will not change
-  the default behavior of the panel when handled manually, simply what
-  will happen when arming away from Home Assistant through Qolsys Gateway.
-  <em>Note that if "Auto Stay" is enabled (may be the default in some cases),
-  an exit delay is configured, and no door is opened or closed
-  during the delay, the panel will be set to "Arm Stay" instead.</em>
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    arm_away_exit_delay: 0 # arming instantly when triggered from Home Assistant, since related to automations
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>arm_stay_exit_delay:</strong> the delay to set
-  when arming stay through Qolsys Gateway. Setting the value to
-  <code>0</code> will instantly arm the alarm system. Setting to
-  <code>null</code> will let the panel use its default value. Setting
-  to any other positive value will set that delay. This will not change
-  the default behavior of the panel when handled manually, simply what
-  will happen when arming stay from Home Assistant through Qolsys Gateway.
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    arm_stay_exit_delay: 10 # arming in 10 seconds when triggered from Home Assistant
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>arm_away_bypass:</strong> whether or not to
-  bypass sensors that are "open" when arming away through Qolsys Gateway.
-  Bypassed sensors are then ignored until the next time the panel will
-  be armed (this means that closing and reopening those sensors after
-  arming with the bypass will not trigger an alarm).
-  Setting the value to <code>true</code> will always bypass open sensors
-  when arming away, while setting it to <code>false</code> will always
-  disable the bypass. If you have a default behavior for this defined in
-  your panel, this parameter will override it. Leaving the parameter
-  unset will leave the panel decide what to do.
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    arm_away_bypass: true # will bypass the open sensors if any
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>arm_stay_bypass:</strong> whether or not to
-  bypass sensors that are "open" when arming stay through Qolsys Gateway.
-  Bypassed sensors are then ignored until the next time the panel will
-  be armed (this means that closing and reopening those sensors after
-  arming with the bypass will not trigger an alarm).
-  Setting the value to <code>true</code> will always bypass open sensors
-  when arming stay, while setting it to <code>false</code> will always
-  disable the bypass. If you have a default behavior for this defined in
-  your panel, this parameter will override it. Leaving the parameter
-  unset will leave the panel decide what to do.
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    arm_stay_bypass: false # will NOT bypass the open sensors if any
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>arm_type_custom_bypass:</strong> the type of
-  arming to use when using <code>ARM_CUSTOM_BYPASS</code> from Home Assistant. This
-  arming type will automatically enable bypassing the open sensors.
-  Setting the value to <code>arm_away</code> will lead to the panel being
-  armed in away mode with bypass enabled when <code>ARM_CUSTOM_BYPASS</code> is used.
-  Setting the value to <code>arm_stay</code> will lead to the panel being
-  armed in stay mode.
-  Defaults to <code>arm_away</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    arm_type_custom_bypass: arm_stay # to arm the panel in stay mode when using the custom bypass arming type
-    # ...
-  ```
-  </details>
+  End-to-end tests (`tests/end-to-end/`) need Docker, and they run in CI.
 
 
-#### Optional configuration related to the representation of the panel in Home Assistant
+## Acknowledgements and license
 
-- <details><summary><strong>panel_unique_id:</strong> the unique ID of the device
-  that will be created for the panel in Home Assistant. All the partitions and
-  sensors unique IDs will be based on that unique ID to, in order to separate cleanly
-  the potential multiple panels you would setup with Qolsys Gateway.
-  Defaults to <code>qolsys_panel</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    panel_unique_id: meerkat # there cannot be another device with 'meerkat' as ID, it can help if you want to use Qolsys Gateway for two+ panels
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>panel_device_name:</strong> the name of the device as it
-  will appear in Home Assistant. Because Qolsys Gateway provides a unique ID for all
-  its elements, you will be able to change the name in the user interface of Home
-  Assistant. Even though, this is the name that Qolsys Gateway will advertise for
-  your panel.
-  Defaults to <code>Qolsys Panel</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    panel_device_name: Steve # hey, Steve!
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>ha_check_user_code:</strong> whether or not
-  the check of the user code should be done in the Home Assistant user
-  interface. If set to <code>false</code>, the code will never be checked
-  in home assistant even if required for arming, disarming or triggering
-  the alarm, and will always be sent to Qolsys Gateway for checking. If
-  set to <code>true</code> and the code is required for one of the actions,
-  if will be checked by the Home Assistant user interface, and never
-  sent through the network to Qolsys Gateway (a session token is shared
-  to Home Assistant by Qolsys Gateway to make sure it is receiving control
-  messages from the right instance). Note that in case of issues of checking
-  a code in Qolsys Gateway, things will simply fail silently.
-  <em>Requires <code>panel_user_code</code> to be set, will silently
-  revert to <code>false</code> otherwise.</em>
-  Defaults to <code>true</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    ha_check_user_code: false # we want Qolsys Gateway to receive the code and perform the check
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>ha_user_code:</strong> if you want to use a
-  different disarm code in Home Assistant than the actual disarm code that
-  Qolsys Gateway will use with the panel, you can define it here. You can
-  use numeric codes (will show a numeric pad in Home Assistant's user
-  interface) or any characters (will show a text box).
-  If <code>ha_check_user_code</code> is set to <code>true</code>, then
-  the verification of that code will be done in Home Assistant directly. If
-  set to <code>false</code>, Qolsys Gateway will use that code to compare
-  against what Home Assistant will send in the control topic.
-  <em>Requires <code>panel_user_code</code> to be set, will raise an
-  error otherwise.</em>
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    ha_user_code: $up3r$ecre7!! # this will be the code expected from the user
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>code_arm_required:</strong> whether or not
-  we require to type-in the code to arm the alarm system.
-  <em>Requires <code>panel_user_code</code> to be set, will raise an
-  error otherwise as the Qolsys Panel does not require any code to arm
-  the alarm system, and Qolsys Gateway cannot do that check without a
-  configured code.</em>
-  Defaults to <code>false</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    code_arm_required: true
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>code_disarm_required:</strong> whether or not
-  we require to type-in the code to arm the alarm system.
-  <em>Will silently be forced to <code>true</code> if
-  <code>panel_user_code</code> is not set, as Qolsys Gateway will not be
-  able to disarm the alarm system without a code.</em>
-  Defaults to <code>false</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    code_disarm_required: true
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>code_trigger_required:</strong> whether or not
-  we require to type-in the code to trigger the alarm system.
-  <em>Requires <code>panel_user_code</code> to be set, will raise an
-  error otherwise as the Qolsys Panel does not require any code to trigger
-  the alarm system, and Qolsys Gateway cannot do that check without a
-  configured code.</em>
-  Defaults to <code>false</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    code_trigger_required: true
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>default_trigger_command:</strong> the trigger
-  command to use among the <a href="./docs/qolsysgw-control-commands.md">valid
-  control commands that Qolsys Gateway support</a>.
-  Defaults to <code>TRIGGER</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    default_trigger_command: TRIGGER_FIRE # if we want to trigger the fire alarm by default
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>default_sensor_device_class:</strong> the sensor
-  device class to use by default if a Qolsys sensor type is not directly
-  mapped to a device class in Qolsys Gateway, but is still part of the
-  identified sensors.
-  Defaults to <code>safety</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    default_sensor_device_class: null # if we do not want to get a sensor if the device class is not directly mapped
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>enable_static_sensors_by_default:</strong>
-  whether or not sensors that will not be updated by the panel (e.g. Bluetooth)
-  should be enabled by default in Home Assistant. Even if setting this to
-  <code>false</code>, you will have the ability to enable them on a
-  sensor-by-sensor basis in Home Assistant. If setting it to <code>true</code>,
-  you will also be able to disable them on a sensor-by-sensor basis in
-  Home Assistant.
-  Defaults to <code>false</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    enable_static_sensors_by_default: true
-    # ...
-  ```
-  </details>
+- **Original author:** Qolsys Gateway was written by Raphaël Beamonte ([@XaF](https://github.com/XaF)) and the [upstream contributors](https://github.com/XaF/qolsysgw/graphs/contributors). This fork builds on their work, and fixes of general interest are offered back upstream.
+- **Earlier work:** the Control4 approach was first worked out in the [Home Assistant community thread][hass-community-thread]. [`ad-qolsys`][ad-qolsys] by [@roopesh][roopesh] inspired the original project, which shares no code with it.
+- **License:** MIT, see [LICENSE](LICENSE).
 
 
-#### Optional configuration related to MQTT & AppDaemon
-
-- <details><summary><strong>mqtt_namespace:</strong> the MQTT namespace to use to
-  read and send messages in MQTT. This should be the same as configured in
-  <code>appdaemon.yaml</code>, so if you did not use <code>mqtt</code>, you will
-  need to use that option for Qolsys Gateway to work properly.
-  Defaults to <code>mqtt</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    mqtt_namespace: mqtt-homeassistant # if we used that namespace in appdaemon.yaml
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>mqtt_retain:</strong> whether or not we should set
-  the retain flag on availability and states messages of the partitions and sensors.
-  This is interesting as if Home Assistant starts listening to MQTT right after we
-  sent our status messages and we do not use <code>retain</code>, then Home Assistant
-  will not know the state. However, using <code>retain</code> means that we need to
-  handle the cases where AppDaemon is killed, this means that for this option to be
-  considered, we need the <code>birth_topic</code> and <code>will_topic</code> of
-  AppDaemon to be the same, so we can consider AppDaemon's availability as an
-  information of the availability of our partitions and sensors.
-  Defaults to <code>true</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    mqtt_retain: false # if we do not want to use MQTT retain
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>discovery_topic:</strong> The topic base that Home
-  Assistant listens to for MQTT discovery. This needs to be the same as the
-  <code>discovery_prefix</code> configured for the MQTT module in the Home
-  Assistant configuration, which is <code>homeassistant</code> by default.
-  Defaults to <code>homeassistant</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    discovery_topic: hass-discovery # if the discovery_prefix was changed to hass-discovery in Home Assistant
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>control_topic:</strong> the topic to use to
-  receive control commands from Home Assistant. If using <code>{panel_unique_id}</code>
-  as part of the value, it will be converted to the value as defined by
-  the <code>panel_unique_id</code> parameter, allowing to automatically
-  handle multiple instances of Qolsys Gateway for multiple panels, since
-  you will have to define different unique IDs for each.
-  Defaults to <code>{discovery_topic}/alarm_control_panel/{panel_unique_id}/set</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    control_topic: panel_{panel_unique_id}/control
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>event_topic:</strong> the topic to use to
-  write (and also read) the Qolsys Panel events. If using <code>{panel_unique_id}</code>
-  as part of the value, it will be converted to the value as defined by
-  the <code>panel_unique_id</code> parameter, allowing to automatically
-  handle multiple instances of Qolsys Gateway for multiple panels, since
-  you will have to define different unique IDs for each.
-  Defaults to <code>qolsys/{panel_unique_id}/event</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    event_topic: panel_{panel_unique_id}/event
-    # ...
-  ```
-  </details>
-
-- <details><summary><strong>user_control_token:</strong> a fixed control
-  token that can be used as an alternative to the session token for control
-  commands sent to Qolsys Gateway, if you want to trigger control commands
-  that are not supported by an Home Assistant service. When set to <code>null</code>,
-  this is simply disabled (only the session token will be considered valid).
-  Defaults to <code>null</code>.</summary>
-
-  ```yaml
-  qolsys_panel:
-    # ...
-    user_control_token: My$ecr3tT0k3n!
-    # ...
-  ```
-  </details>
-
-
-## Other documentation
-
-- [The known Qolsys Panel interactions](./docs/qolsys-panel-interactions.md)
-- [Qolsys Gateway's control commands](./docs/qolsysgw-control-commands.md)
-- [Qolsys Gateway's entities](./docs/qolsysgw-entities.md)
-
-
-## Acknowledgements and thanks
-
-The initial findings that made this project possible are discussed
-[in the community forum of Home Assistant][hass-community-thread], where the
-Control4 interface was initially mentioned, as well as a number of the events
-and actions that could be used once the connection initiated with the Qolsys
-Panel.
-
-The [<code>ad-qolsys</code>][ad-qolsys] project by [@roopesh][roopesh], which I
-used before deciding to rewrite the automation from scratch with different
-features and a different way to handle events and actions. This project is not
-using a line of code of <code>ad-qolsys</code>, but was initially inspired
-by it.
-
-
-<!--
-List of links used in that page, sorted alphabetically by tag
--->
+<!-- Links, sorted alphabetically -->
 [ad-qolsys]: https://github.com/roopesh/ad-qolsys
 [appdaemon-docker]: https://hub.docker.com/r/acockburn/appdaemon/
 [appdaemon-hass-plugin]: https://appdaemon.readthedocs.io/en/latest/CONFIGURE.html#configuration-of-the-hass-plugin
 [appdaemon-install]: https://appdaemon.readthedocs.io/en/latest/INSTALL.html
 [appdaemon-mqtt-plugin]: https://appdaemon.readthedocs.io/en/latest/CONFIGURE.html#configuration-of-the-mqtt-plugin
 [appdaemon]: https://github.com/AppDaemon/appdaemon
-[asyncio]: https://docs.python.org/3/library/asyncio.html
-[hacs-install]: https://hacs.xyz/docs/use
-[hacs-pr]: https://github.com/hacs/default/pull/1173
 [hass-community-thread]: https://community.home-assistant.io/t/qolsys-iq-panel-2-and-3rd-party-integration/231405
 [hass-install]: https://www.home-assistant.io/installation/
 [hass-mqtt-broker]: https://www.home-assistant.io/docs/mqtt/broker
 [hass-mqtt-discovery]: https://www.home-assistant.io/docs/mqtt/discovery/
-[hass-mqtt]: https://www.home-assistant.io/integrations/mqtt/
 [hass]: https://www.home-assistant.io/
 [mqtt-docker]: https://hub.docker.com/_/eclipse-mosquitto
 [qolsys-panel-2]: https://qolsys.com/iq-panel-2/
