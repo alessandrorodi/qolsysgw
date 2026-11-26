@@ -1,6 +1,5 @@
 import inspect
 import logging
-import traceback
 import uuid
 
 from appdaemon.plugins.mqtt.mqttapi import Mqtt
@@ -30,11 +29,21 @@ from qolsys.state import QolsysState
 
 LOGGER = logging.getLogger(__name__)
 
+# The loggers of this app: this module, and the qolsys and mqtt packages
+_APP_LOGGER_NAMES = (
+    __name__,
+    QolsysSocket.__module__.split('.')[0],
+    MqttUpdater.__module__.split('.')[0],
+)
+
 
 class AppDaemonLoggingFilter(logging.Filter):
     def __init__(self, app, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._app = app
+
+    def check_app(self, app):
+        return self._app.name == app.name
 
     def filter(self, record):
         record.app_name = self._app.name
@@ -42,6 +51,8 @@ class AppDaemonLoggingFilter(logging.Filter):
 
 
 class AppDaemonLoggingHandler(logging.Handler):
+    _FORMATTER = logging.Formatter()
+
     def __init__(self, app):
         super().__init__()
         self._app = app
@@ -53,12 +64,14 @@ class AppDaemonLoggingHandler(logging.Handler):
         if hasattr(record, 'app_name') and record.app_name != self._app.name:
             return
 
-        message = record.getMessage()
-        if record.exc_info:
-            message += '\nTraceback (most recent call last):\n'
-            message += '\n'.join(traceback.format_tb(record.exc_info[2]))
-            message += f'{record.exc_info[0].__name__}: {record.exc_info[1]}'
-        self._app.log(message, level=record.levelname)
+        try:
+            message = record.getMessage()
+            if record.exc_info:
+                message += '\n' + self._FORMATTER.formatException(record.exc_info)
+            self._app.log(message, level=record.levelname)
+        except Exception:
+            # A logging handler must never raise into the code that logs
+            self.handleError(record)
 
 
 def fqcn(o):
@@ -67,6 +80,13 @@ def fqcn(o):
     if mod == 'builtins':
         return cls.__qualname__
     return f'{mod}.{cls.__qualname__}'
+
+
+def _belongs_to_app(obj, klass, app):
+    # Compared by name rather than with isinstance(), as an app reload
+    # re-imports this module and creates new classes
+    return (fqcn(obj) == fqcn(klass) and
+            hasattr(obj, 'check_app') and obj.check_app(app))
 
 
 class QolsysGateway(Mqtt):
@@ -81,24 +101,40 @@ class QolsysGateway(Mqtt):
     def _redirect_logging(self):
         # Add a handler for the logging module that will convert the
         # calls to AppDaemon's logger with the self instance, so that
-        # we can simply use logging in the rest of the application
+        # we can simply use logging in the rest of the application. The
+        # handler and filter of a previous instance of this app (reload)
+        # are replaced rather than stacked.
         rlogger = logging.getLogger()
         rlogger.handlers = [
             h for h in rlogger.handlers
-            if (fqcn(h) != fqcn(AppDaemonLoggingHandler) or
-                not hasattr(h, 'check_app') or not h.check_app(self))
+            if not _belongs_to_app(h, AppDaemonLoggingHandler, self)
         ]
         rlogger.addHandler(AppDaemonLoggingHandler(self))
 
         # Add a filter on the main LOGGER object to add the application
         # name in the logs, store that filter in the app object so we
         # could also use it from other modules
+        for f in list(LOGGER.filters):
+            if _belongs_to_app(f, AppDaemonLoggingFilter, self):
+                LOGGER.removeFilter(f)
         self._log_filter = AppDaemonLoggingFilter(self)
         LOGGER.addFilter(self._log_filter)
 
-        # We want to grab all the logs, AppDaemon will
-        # then care about filtering those we asked for
-        rlogger.setLevel(logging.DEBUG)
+        # Only create the records AppDaemon will show for this app (its
+        # `log_level` in apps.yaml), and only on our own loggers: the root
+        # logger is shared by every app and library of the process
+        level = self._app_log_level()
+        for name in _APP_LOGGER_NAMES:
+            logging.getLogger(name).setLevel(level)
+
+    def _app_log_level(self):
+        app_logger = getattr(self, 'logger', None)
+        if isinstance(app_logger, logging.Logger):
+            return app_logger.getEffectiveLevel()
+
+        # No AppDaemon logger to follow: keep everything, and let
+        # AppDaemon filter what it shows
+        return logging.DEBUG
 
     async def initialize(self):
         LOGGER.info('Starting')
